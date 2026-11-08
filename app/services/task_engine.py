@@ -24,10 +24,17 @@ logger = logging.getLogger(__name__)
 
 # 进程终止宽限期（秒）：terminate() 后等待进程自行退出，超时则强制 kill()
 TERMINATE_GRACE_SECONDS = 3.0
-# 单任务执行超时（秒），None 表示不限制
-DEFAULT_TASK_TIMEOUT = 1800.0
 # 任务执行超时提示（写入任务日志）
 TASK_TIMEOUT_MSG = "[系统] 任务执行超时"
+# 长时间无输出判定卡死的提示（写入任务日志）
+TASK_IDLE_TIMEOUT_MSG = "[系统] 任务长时间无输出，判定卡死并终止"
+
+# 构造参数哨兵：区分"没传参（从配置读取）"与"显式传 None（不限制）"
+class _FromConfig:
+    """哨兵类型，仅用于默认参数"""
+
+
+_FROM_CONFIG = _FromConfig()
 
 
 class Task:
@@ -54,6 +61,11 @@ class Task:
         self._new_session: bool = False
         # 后台终止任务句柄（stop_queue 需等待它落地）
         self._termination_task: asyncio.Task | None = None
+        # 最近一次产生输出的单调时钟时间，供空闲超时判定使用
+        self._last_output_at: float = time.monotonic()
+        # 执行轮次与上一轮结果摘要（重跑时用于日志分隔）
+        self.run_count = 0
+        self.last_summary: str | None = None
 
     def to_dict(self) -> dict:
         """转换为可序列化的字典（与 TaskInfo schema 兼容）"""
@@ -74,11 +86,53 @@ class Task:
 class TaskEngine:
     """任务执行引擎 — subprocess + 队列调度"""
 
-    def __init__(self, task_timeout: float | None = DEFAULT_TASK_TIMEOUT):
-        self.task_timeout = task_timeout  # 单任务执行超时（秒），None 表示不限制
+    def __init__(
+        self,
+        task_timeout: float | None | _FromConfig = _FROM_CONFIG,
+        task_idle_timeout: float | None | _FromConfig = _FROM_CONFIG,
+    ):
+        """
+        Args:
+            task_timeout: 单任务总时长上限（秒）。省略则读配置；
+                显式传 None 表示不限制（测试常用）。
+            task_idle_timeout: 无输出判定阈值（秒）。省略则读配置；
+                显式传 None 表示关闭空闲检测。
+        """
+        self._timeout_override: float | None | _FromConfig = task_timeout
+        self._idle_timeout_override: float | None | _FromConfig = task_idle_timeout
         self._queues: dict[str, list[Task]] = defaultdict(list)
         self._running: dict[str, asyncio.Task | None] = {}
         self._current_task: dict[str, Task | None] = {}
+
+    @property
+    def task_timeout(self) -> float | None:
+        """单任务总时长上限（秒），None 表示不限制。
+
+        未显式覆盖时每次访问都读当前配置——单例在模块导入时创建，
+        早于测试用 env 覆盖配置，固化数值会让配置项失效。
+        """
+        override = self._timeout_override
+        if not isinstance(override, _FromConfig):
+            return override
+        value = self.settings.TASK_TIMEOUT_SECONDS
+        return value if value and value > 0 else None
+
+    @task_timeout.setter
+    def task_timeout(self, value: float | None) -> None:
+        self._timeout_override = value
+
+    @property
+    def task_idle_timeout(self) -> float | None:
+        """无输出判定阈值（秒），None 表示关闭空闲检测。"""
+        override = self._idle_timeout_override
+        if not isinstance(override, _FromConfig):
+            return override
+        value = self.settings.TASK_IDLE_TIMEOUT_SECONDS
+        return value if value and value > 0 else None
+
+    @task_idle_timeout.setter
+    def task_idle_timeout(self, value: float | None) -> None:
+        self._idle_timeout_override = value
 
     @property
     def settings(self):
@@ -113,6 +167,15 @@ class TaskEngine:
         return scripts
 
     # ---------- 队列管理 ----------
+
+    def is_running(self, device_id: str) -> bool:
+        """该设备当前是否有队列在执行。
+
+        供截图流等旁路服务决定是否需要让路（降频）——脚本驱动界面时，
+        screencap 与元素查询争抢同一台设备，帧率越高脚本越慢。
+        """
+        running = self._running.get(device_id)
+        return running is not None and not running.done()
 
     async def enqueue(self, device_id: str, script_name: str) -> Task:
         """添加任务到设备队列（含白名单校验，防路径穿越）"""
@@ -302,23 +365,64 @@ class TaskEngine:
             self._terminate_process_tree(process, new_session=task._new_session)
         )
 
+    async def _wait_for_daemon(
+        self,
+        daemon: asyncio.Task,
+        task: Task,
+        timeout: float | None,
+        idle_timeout: float | None,
+    ) -> str:
+        """等待守护协程结束，同时施加"总时长"与"无输出"两重上限。
+
+        返回 "ok"（正常结束）/ "timeout"（总时长耗尽）/ "idle_timeout"
+        （连续 idle_timeout 秒没有任何新输出，判定卡死）。
+        外部取消（stop_queue）时原样抛出 CancelledError，由调用方处理进程清理。
+
+        不用 asyncio.wait_for 的原因：wait_for 只能表达总时长，而脚本里大量
+        `while True` 在没有可点按钮时既不报错也不打印，只能靠"是否还有输出"
+        来判断它是在干活还是已经转死。
+        """
+        started = time.monotonic()
+        while True:
+            if daemon.done():
+                await daemon  # 把守护协程的异常/结果原样抛出
+                return "ok"
+
+            now = time.monotonic()
+            waits = [1.0]  # 上限 1s，保证空闲检测的响应粒度
+            if timeout is not None:
+                remaining = timeout - (now - started)
+                if remaining <= 0:
+                    return "timeout"
+                waits.append(remaining)
+            if idle_timeout is not None:
+                idle_remaining = idle_timeout - (now - task._last_output_at)
+                if idle_remaining <= 0:
+                    return "idle_timeout"
+                waits.append(idle_remaining)
+
+            # asyncio.wait 不会取消 daemon，外部取消时 CancelledError 直接上抛
+            await asyncio.wait({daemon}, timeout=max(0.05, min(waits)))
+
     async def _execute_task(
         self,
         device_id: str,
         task: Task,
         log_callback: Callable | None = None,
         timeout: float | None = None,
+        idle_timeout: float | None = None,
     ) -> str:
         """
-        执行单个任务脚本（含超时控制）。
+        执行单个任务脚本（含总时长与空闲双重超时控制）。
 
-        返回 "ok" 表示正常结束（含非零退出码），"timeout" 表示超时；
+        返回 "ok" 表示正常结束（含非零退出码），"timeout" 表示总时长耗尽，
+        "idle_timeout" 表示长时间无输出被判定卡死；
         被外部取消（stop_queue）时抛出 asyncio.CancelledError。
-        - timeout: 本任务执行超时（秒），None 表示不限制。
-          由 runner 在启动每个任务前显式快照传入，避免任务间串读共享状态。
+        - timeout / idle_timeout: 由 runner 在启动每个任务前显式快照传入，
+          避免任务之间串读共享状态（配置中途变更不应影响已在跑的任务）。
+          均为 None 时不限制。
         """
         launcher_path: str | None = None
-        daemon: asyncio.Task | None = None
         # POSIX 上以独立会话启动，才能用 killpg 终止 launcher 派生的整棵进程树
         _new_session = sys.platform != "win32"
 
@@ -363,6 +467,7 @@ class TaskEngine:
                     break
                 text = line.rstrip("\r\n")
                 if text:
+                    task._last_output_at = time.monotonic()  # 刷新空闲计时
                     task.log_lines.append(text)
                     if log_callback:
                         try:
@@ -394,30 +499,36 @@ class TaskEngine:
 
         try:
             try:
+                task._last_output_at = time.monotonic()  # 计时从启动瞬间开始
                 daemon = asyncio.create_task(daemon_coro())
-                if timeout is not None:
-                    await asyncio.wait_for(
-                        asyncio.shield(daemon), timeout=timeout
-                    )
-                else:
-                    await asyncio.shield(daemon)
-                return "ok"
-            except TimeoutError:
-                logger.warning(
-                    "任务执行超时: device=%r task=%s 超时=%ss",
-                    device_id, task.id, timeout,
+                result = await self._wait_for_daemon(
+                    daemon, task, timeout, idle_timeout
                 )
-                # 取消 wait_for 内部残留的屏蔽引用，清除取消计数后正常终止进程树
+                if result == "ok":
+                    return "ok"
+
+                logger.warning(
+                    "任务%s: device=%r task=%s 总时长上限=%ss 空闲阈值=%ss",
+                    "执行超时" if result == "timeout" else "长时间无输出",
+                    device_id,
+                    task.id,
+                    timeout,
+                    idle_timeout,
+                )
+                # 先让守护协程退出，再终止进程树：进程一死管道即 EOF，
+                # 阻塞在 readline 的读线程自然退出
                 try:
-                    if daemon is not None:
-                        daemon.cancel()
-                        await asyncio.shield(daemon)
+                    daemon.cancel()
+                    await asyncio.shield(daemon)
                 except asyncio.CancelledError:
                     current = asyncio.current_task()
-                    if current is not None:
-                        current.uncancel()
+                    # 只有"外部真的在取消我们"（stop_queue）时才上抛；
+                    # 否则这是被取消的 daemon 自己的 CancelledError，吞掉即可
+                    if current is not None and current.cancelling():
+                        self._background_terminate(task)
+                        raise
                 self._background_terminate(task)
-                return "timeout"
+                return result
             except asyncio.CancelledError:
                 # 停止队列：派发后台终止进程树（守护任务被屏蔽，
                 # 不会中断收集；进程死后管道 EOF，读线程自然退出），
@@ -454,7 +565,21 @@ class TaskEngine:
                         logger.debug("跳过任务 %s status=%s", task.id, task.status)
                         continue
 
-                    # 标记运行中
+                    # 重跑同一任务：清掉上一轮日志并写分隔行。
+                    # 否则上一轮的"[系统] 任务执行超时"会留在新一轮日志中间，
+                    # 看起来就像"本轮中途超时"（旧实现的真实误判来源）。
+                    previous_summary = task.last_summary
+                    task.run_count += 1
+                    if task.log_lines:
+                        task.log_lines.clear()
+                        header = f"[系统] 第 {task.run_count} 次执行"
+                        if previous_summary:
+                            header += f"（上次：{previous_summary}）"
+                        task.log_lines.append(header)
+
+                    # 标记运行中（先清上一轮的结束时间，再切状态：
+                    # 任何时刻都不应出现 finished_at 早于 started_at 的观测窗口）
+                    task.finished_at = None
                     task.status = "running"
                     task.started_at = datetime.now().isoformat()
                     self._current_task[device_id] = task
@@ -477,26 +602,39 @@ class TaskEngine:
                             task,
                             log_callback=log_callback,
                             timeout=self.task_timeout,
+                            idle_timeout=self.task_idle_timeout,
                         )
                     except asyncio.CancelledError:
                         # 停止队列关键点：清理后重新抛出，runner 立即退出，
                         # 绝不会继续启动队列中的下一个任务
                         if task.status == "running":
                             task.log_lines.append("[系统] 任务被手动取消")
+                            task.last_summary = "手动取消"
                             self._mark_task_finished(task, "failed", status_callback, device_id)
                         raise
                     except Exception:
                         logger.exception("任务执行发生异常: device=%r task=%s", device_id, task.id)
                         task.log_lines.append(f"[错误] {traceback.format_exc()}")
+                        task.last_summary = "执行异常"
                         self._mark_task_finished(task, "failed", status_callback, device_id)
                         continue
 
                     if result == "timeout":
                         # 超时不等同于用户取消：标记失败后继续执行队列中的下一个任务
                         task.log_lines.append(TASK_TIMEOUT_MSG)
+                        task.last_summary = "任务执行超时"
                         self._mark_task_finished(task, "failed", status_callback, device_id)
                         continue
 
+                    if result == "idle_timeout":
+                        # 卡死与总时长超时区分开：前者多半是脚本的 while True
+                        # 没等到预期界面，日志里要能一眼看出是哪种
+                        task.log_lines.append(TASK_IDLE_TIMEOUT_MSG)
+                        task.last_summary = "长时间无输出"
+                        self._mark_task_finished(task, "failed", status_callback, device_id)
+                        continue
+
+                    task.last_summary = None
                     self._mark_task_finished(task, task.status, status_callback, device_id)
             finally:
                 # 无论正常结束、异常还是被取消，都必须清理运行状态
@@ -522,6 +660,7 @@ class TaskEngine:
         if current and current.status == "running":
             current.status = "failed"
             current.finished_at = datetime.now().isoformat()
+            current.last_summary = "手动停止"
             current.log_lines.append("[系统] 任务已手动停止")
 
         # 等待后台终止任务完成，确保子进程树确实被杀死（幂等）

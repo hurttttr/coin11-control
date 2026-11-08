@@ -58,7 +58,7 @@ def test_device_reappears_after_disconnect_retriggers(monkeypatch):
         calls.append(("start_queue", device_id))
         return True
 
-    async def fake_start_stream(serial, callback, fps=2.0):
+    async def fake_start_stream(serial, callback, fps=None, *, fps_provider=None):
         calls.append(("start_stream", serial))
 
     monkeypatch.setattr("app.services.task_engine.task_engine.enqueue", fake_enqueue)
@@ -77,7 +77,9 @@ def test_device_reappears_after_disconnect_retriggers(monkeypatch):
     assert len(enqueued) == len(AUTO_TASKS)
     starts = [c for c in calls if c[0] == "start_queue"]
     assert len(starts) == 1
-    assert calls.count(("start_stream", SERIAL)) == 1
+    # 自动任务通常在无人观看时触发：没有 WebSocket 连接就不该起截图流，
+    # 否则 screencap 会以满负荷长期占用设备与 WiFi ADB 链路（实测占用率 100%）
+    assert calls.count(("start_stream", SERIAL)) == 0
 
     # 模拟 watcher 扫描：设备在线 → 已触发状态保留 → 不会重复触发
     retain_devices({SERIAL})
@@ -93,7 +95,36 @@ def test_device_reappears_after_disconnect_retriggers(monkeypatch):
     asyncio.run(run_auto_tasks(SERIAL))
     enqueued = [c for c in calls if c[0] == "enqueue"]
     assert len(enqueued) == 2 * len(AUTO_TASKS)
-    assert calls.count(("start_stream", SERIAL)) == 2
+    assert calls.count(("start_stream", SERIAL)) == 0
+
+
+def test_auto_task_starts_screencast_only_with_viewer(monkeypatch):
+    """有 WebSocket 观看者时才起截图流（无人观看时静默，避免与脚本抢设备）"""
+    streamed: list[str] = []
+
+    async def fake_enqueue(device_id, script_name):
+        return None
+
+    async def fake_start_queue(device_id, **kwargs):
+        return True
+
+    async def fake_start_stream(serial, callback, fps=None, *, fps_provider=None):
+        streamed.append(serial)
+
+    monkeypatch.setattr("app.services.task_engine.task_engine.enqueue", fake_enqueue)
+    monkeypatch.setattr("app.services.task_engine.task_engine.start_queue", fake_start_queue)
+    monkeypatch.setattr(
+        "app.services.screen_capture.screen_capture.start_stream", fake_start_stream
+    )
+    monkeypatch.setattr(real_settings, "get_auto_tasks", lambda: AUTO_TASKS)
+    monkeypatch.setattr(real_settings, "has_auto_tasks", lambda: True)
+    monkeypatch.setattr(
+        "app.services.queue_control.ws_manager.has_connections",
+        lambda device_id: True,
+    )
+
+    asyncio.run(run_auto_tasks(SERIAL))
+    assert streamed == [SERIAL], "有观看者时应起流，供前端实时画面"
 
 
 def test_forget_device_clears_trigger_state():
@@ -137,7 +168,7 @@ def test_watcher_no_duplicate_for_still_online_device(monkeypatch):
     async def fake_start_queue(device_id, **kwargs):
         return True
 
-    async def fake_start_stream(serial, callback, fps=2.0):
+    async def fake_start_stream(serial, callback, fps=None, *, fps_provider=None):
         pass
 
     _auto_task_triggered.update({"recent-serial"})  # 模拟该设备已被"上一次"触发
@@ -172,7 +203,7 @@ def test_watcher_forgets_disappeared_device_then_retriggers(monkeypatch):
     async def fake_start_queue(device_id, **kwargs):
         return True
 
-    async def fake_start_stream(serial, callback, fps=2.0):
+    async def fake_start_stream(serial, callback, fps=None, *, fps_provider=None):
         pass
 
     _auto_task_triggered.add("was-online")  # 模拟上一轮触发过
@@ -213,7 +244,7 @@ def test_single_round_flap_does_not_retrigger(monkeypatch):
     async def fake_start_queue(device_id, **kwargs):
         return True
 
-    async def fake_start_stream(serial, callback, fps=2.0):
+    async def fake_start_stream(serial, callback, fps=None, *, fps_provider=None):
         pass
 
     monkeypatch.setattr("app.services.device_manager.device_manager.get_devices", fake_get_devices)

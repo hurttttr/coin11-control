@@ -4,7 +4,7 @@
 
 **多设备安卓自动化任务控制平台**
 
-[![Version](https://img.shields.io/badge/版本-v0.4.2-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
+[![Version](https://img.shields.io/badge/版本-v0.4.3-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white)]()
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white)]()
 [![Vue 3](https://img.shields.io/badge/Frontend-Vue_3-4FC08D?style=flat-square&logo=vue.js&logoColor=white)]()
@@ -255,6 +255,32 @@ docker build --build-arg WITH_SCRIPT_DEPS=0 -t coin11-control:slim .
 > 各版本说明已折叠，点击版本行展开详情。
 
 <details open>
+<summary><strong>v0.4.3 (2026-11-08)</strong> — ⏱️ 任务超时可控 + 截图流按需采集</summary>
+
+**✨ 新功能：**
+- ⏱️ **任务限额可配置** — `TASK_TIMEOUT_SECONDS`（默认 3600s，`<=0` 不限）取代硬编码的 30 分钟总上限；
+  新增 `TASK_IDLE_TIMEOUT_SECONDS`（默认 600s），连续无输出即判定卡死，专治脚本里
+  `while True` 转死却既不报错也不打印的情况
+- 🖼️ **截图流按需采集** — 只在有 WebSocket 观看者时才采集；页面切到后台自动停流；
+  任务执行中自动降频（`SCREENCAST_FPS_DURING_TASK`），不再与脚本争抢手机 CPU 和 WiFi ADB 链路
+
+**🐛 关键修复：**
+- 🧾 **"中途超时"假象** — 重跑任务时清空上一轮日志与 `finished_at`，并写入
+  `[系统] 第 N 次执行（上次：…）`；不再出现超时标记留在新一轮日志中间，
+  或 `finished_at` 早于 `started_at` 的错乱
+- 🖼️ **截图控制应答被当成画面帧** — `{"type":"screencast","status":"started"}` 不再写入画面槽，
+  消除 `base64 undefined` 破图
+- 🐢 **无人观看时 screencap 仍满载** — 自动任务在无人观看时也会起流且永不停止，
+  实测占用率 100%，是脚本变慢的主要外因
+
+**🔌 部署：**
+- 新增环境变量 `TASK_TIMEOUT_SECONDS` / `TASK_IDLE_TIMEOUT_SECONDS` /
+  `SCREENCAST_FPS` / `SCREENCAST_FPS_DURING_TASK`（compose 内已加注释示例）
+- 测试增至后端 98 / 前端 201，全部通过
+
+</details>
+
+<details>
 <summary><strong>v0.4.2 (2026-10-19)</strong> — 🔄 版本管理页：更新进度可见 + GitHub 仓库地址可配置</summary>
 
 **✨ 新功能：**

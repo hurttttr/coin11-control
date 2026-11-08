@@ -39,13 +39,18 @@ def test_batch_start_binds_screenshot_callback_to_each_device(monkeypatch, clien
     async def fake_start_queue(device_id, **kwargs):
         return True
 
-    async def fake_start_stream(serial, callback, fps=2.0):
+    async def fake_start_stream(serial, callback, fps=None, *, fps_provider=None):
         recorded.append((serial, callback))
 
     async def fake_send_screenshot(device_id, image_bytes):
         sent_to.append(device_id)
 
     sc_capture._active_serials.clear()  # 等价于 active_streams 为空
+
+    # 批量启动只对"有人在看"的设备起截图流（本用例假定有观看者）
+    monkeypatch.setattr(
+        "app.services.queue_control.ws_manager.has_connections", lambda device_id: True
+    )
 
     # 注意：send_screenshot 必须在发起请求前替换——start_device_queue 构造
     # partial 时绑定的是当前 ws_manager.send_screenshot 函数对象

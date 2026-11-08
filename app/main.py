@@ -21,7 +21,7 @@ from app.core.logging_config import setup_logging
 from app.core.runtime import app_version
 from app.services import git_ops
 from app.services.auto_task_runner import auto_task_watcher
-from app.services.queue_control import SCREENCAST_FPS
+from app.services.queue_control import screencast_fps
 from app.services.repo_manager import RepoManager
 from app.services.screen_capture import screen_capture
 from app.services.task_engine import task_engine
@@ -332,7 +332,7 @@ async def device_websocket(websocket: WebSocket, device_id: str, token: str | No
         await screen_capture.start_stream(
             device_id,
             callback=partial(ws_manager.send_screenshot, device_id),
-            fps=SCREENCAST_FPS,
+            fps_provider=screencast_fps,
         )
     await websocket.send_text('{"type":"screencast","status":"started"}')
 
@@ -348,7 +348,7 @@ async def device_websocket(websocket: WebSocket, device_id: str, token: str | No
                     await screen_capture.start_stream(
                         device_id,
                         callback=partial(ws_manager.send_screenshot, device_id),
-                        fps=SCREENCAST_FPS,
+                        fps_provider=screencast_fps,
                     )
                 await websocket.send_text(
                     '{"type":"screencast","status":"started"}'

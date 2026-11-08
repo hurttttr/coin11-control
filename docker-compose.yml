@@ -19,13 +19,22 @@ services:
       # 用 --build-arg WS_AUTH_TOKEN=<新值> 重建镜像，并同步设置此变量。
       # - WS_AUTH_TOKEN=coin11-control-token
       # - CORS_ORIGINS=["http://localhost:6173","http://127.0.0.1:6173"]
+      # 截图流帧率：只在浏览器打开设备页（有 WS 观看者）时才采集。
+      # 任务执行中自动降频——screencap 单帧约 1.7MB / 1.5s，会与脚本的
+      # uiautomator2 元素查询争抢手机 CPU 和同一条 WiFi ADB 链路。
+      # - SCREENCAST_FPS=2.0
+      # - SCREENCAST_FPS_DURING_TASK=1.0
+      # 任务限额。脚本耗时实测 20~35 分钟，默认总上限放到 60 分钟；
+      # 空闲阈值用于抓"脚本 while True 转死但一直不打印"的情况。<=0 表示关闭。
+      # - TASK_TIMEOUT_SECONDS=3600
+      # - TASK_IDLE_TIMEOUT_SECONDS=600
     volumes:
       # 持久化：coin11_tb 克隆 + 自动任务配置等运行时数据，重建容器不丢失
-      - coin11-data:/app/data
+      - ./coin11-data:/app/data
       # 持久化 ADB 身份（adbkey）—— 重建容器不丢；如需与宿主机同身份（手机已授权过
       # 宿主机 adb 的设备免重新授权），把宿主机 ~/.android/adbkey(.pub) 拷入该卷并
       # chown app:app、chmod 600 adbkey
-      - adb-identity:/home/app/.android
+      - ./adb-identity:/home/app/.android
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status==200 else 1)"]

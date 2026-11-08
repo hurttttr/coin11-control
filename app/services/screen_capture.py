@@ -6,6 +6,7 @@
 """
 
 import asyncio
+import hashlib
 import logging
 import subprocess
 from collections.abc import Callable
@@ -63,25 +64,38 @@ class ScreenCapture:
         self,
         serial: str,
         callback: Callable,
-        fps: float = 2.0,
+        fps: float | None = None,
+        *,
+        fps_provider: Callable[[str], float] | None = None,
     ) -> None:
         """
         启动截图流，按 fps 频率回调推送
         callback: async (image_bytes) -> None
+
+        - fps: 固定帧率；为 None 时取配置 SCREENCAST_FPS
+        - fps_provider: 动态帧率来源，每帧重新求值。任务执行中自动降频
+          避免 screencap 与 uiautomator2 的元素查询争抢设备（传了就覆盖 fps）
+
+        相同画面不重复推送：静止页面下 WS 流量可降到接近零，
+        但设备侧仍会采集——降频只能靠 fps_provider。
         """
         if serial in self._stream_tasks:
             return  # 已在流采集
 
         self._active_serials.add(serial)
+        fixed_fps = fps if fps is not None else self.settings.SCREENCAST_FPS
 
         async def loop():
-            interval = 1.0 / fps
             failures = 0
+            last_digest: bytes | None = None
             try:
                 while True:
                     try:
                         frame = await self.capture_single(serial)
-                        await callback(frame)
+                        digest = hashlib.blake2b(frame, digest_size=8).digest()
+                        if digest != last_digest:
+                            last_digest = digest
+                            await callback(frame)
                         failures = 0  # 恢复成功，清零连续失败计数
                     except asyncio.CancelledError:
                         raise
@@ -100,7 +114,10 @@ class ScreenCapture:
                             e,
                             failures,
                         )
-                    await asyncio.sleep(interval)
+                    target = (
+                        fps_provider(serial) if fps_provider is not None else fixed_fps
+                    )
+                    await asyncio.sleep(1.0 / max(0.1, target))
             finally:
                 # 流结束（被 stop_stream 取消或连续失败退出）时清理自身状态，
                 # 避免 _stream_tasks / _active_serials 残留导致 start_stream 误判

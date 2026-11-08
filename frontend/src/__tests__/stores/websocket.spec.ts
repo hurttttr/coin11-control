@@ -107,6 +107,20 @@ describe('useWebSocketStore', () => {
       expect(store.deviceLogs('dev1')).toHaveLength(0)
     })
 
+    it('ignores screencast control ack without data', () => {
+      const store = useWebSocketStore()
+      store.receiveMessage('dev1', { type: 'screenshot', device_id: 'dev1', data: 'frame-1' })
+
+      // 后端起停应答形如 {"type":"screencast","status":"stopped"}，不带 data。
+      // 若把它当帧写入，前端会渲染出 base64 undefined 的破图
+      store.receiveMessage('dev1', {
+        type: 'screencast',
+        device_id: 'dev1',
+      } as unknown as WSMessage)
+
+      expect(store.lastScreenshot('dev1')?.data).toBe('frame-1')
+    })
+
     it('tracks latest status message and wires it to device store', async () => {
       const store = useWebSocketStore()
       const deviceStore = useDeviceStore()

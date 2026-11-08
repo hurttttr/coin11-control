@@ -46,6 +46,24 @@ class Settings(BaseSettings):
     # 日志级别（DEBUG / INFO / WARNING / ERROR）
     LOG_LEVEL: str = "INFO"
 
+    # 单任务总时长上限（秒）。脚本耗时波动很大（实测芭芭农场 20~35 分钟），
+    # 旧的硬编码 1800s 会让正常推进的任务被腰斩。<=0 表示不限制。
+    TASK_TIMEOUT_SECONDS: float = 3600.0
+
+    # 任务"无输出"阈值（秒）：连续这么久没有新的输出行，判定为卡死并终止。
+    # 脚本正常工作时会持续打印进度；而 check_verify / find_farm_btn /
+    # czl 的"升级赛车"等 while True 循环一旦条件不满足就会永远转下去且不打印，
+    # 这才是"中途卡住"的正确检测方式（仅靠总时长只能等它跑满）。
+    # <=0 表示关闭空闲检测。
+    TASK_IDLE_TIMEOUT_SECONDS: float = 600.0
+
+    # 截图流帧率（仅在前端有 WebSocket 观看者时采集）。
+    # 任务执行中降频：screencap -p 单帧约 1.7MB / 1.5s，会与 uiautomator2
+    # 的元素查询争抢同一台手机的 CPU 和同一条 WiFi ADB 链路，实测能把脚本
+    # 拖慢一倍以上。降到 1fps 仍可观察进度，同时把设备让给脚本。
+    SCREENCAST_FPS: float = 2.0
+    SCREENCAST_FPS_DURING_TASK: float = 1.0
+
     model_config = {
         "env_file": ".env",
         "env_file_encoding": "utf-8",

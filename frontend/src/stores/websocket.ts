@@ -238,8 +238,12 @@ export const useWebSocketStore = defineStore('websocket', () => {
       }
       case 'screenshot':
       case 'screencast':
-        // 画面只消费最新一帧，历史帧不保留
-        channel.lastScreenshot = msg
+        // 画面只消费最新一帧，历史帧不保留。
+        // screencast 消息同时承载控制应答（{"status":"started"}，没有 data），
+        // 这类消息不是帧，不能写进 lastScreenshot，否则渲染出 base64 undefined
+        if (msg.data) {
+          channel.lastScreenshot = msg
+        }
         break
       case 'status': {
         channel.lastStatus = msg
@@ -289,6 +293,7 @@ export const useWebSocketStore = defineStore('websocket', () => {
 
   function connect(deviceId: string): void {
     if (connectedDevices.value.has(deviceId)) return
+    bindVisibility()
 
     const attempts = reconnectAttempts.value.get(deviceId) ?? 0
     if (attempts >= MAX_RECONNECT_ATTEMPTS) {
@@ -311,6 +316,10 @@ export const useWebSocketStore = defineStore('websocket', () => {
       connections.value.set(deviceId, ws)
       connectedDevices.value.add(deviceId)
       startHeartbeat(deviceId, ws)
+      // 后端在连接建立后会自动起截图流；若此时页面在后台，立刻收掉
+      if (typeof document !== 'undefined' && document.hidden) {
+        sendCommand(deviceId, 'stop_screencast')
+      }
     }
 
     ws.onmessage = (event: MessageEvent) => {
@@ -377,6 +386,40 @@ export const useWebSocketStore = defineStore('websocket', () => {
     }
   }
 
+  /**
+   * 发送裸文本指令（后端按 `data.strip().lower()` 匹配，
+   * 因此不能走 send() 的 JSON 封装）。
+   */
+  function sendCommand(deviceId: string, command: string): void {
+    const ws = connections.value.get(deviceId)
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(command)
+    }
+  }
+
+  /**
+   * 页面切到后台时主动停止截图流。
+   *
+   * screencap 单帧约 1.7MB / 1.5s，后台标签页里用户看不到画面，
+   * 继续采集等于白白占用手机 CPU 和 WiFi ADB 链路——而这条链路
+   * 正是任务脚本做元素查询用的，实测会把脚本拖慢一倍以上。
+   */
+  function setScreencastPaused(deviceId: string, paused: boolean): void {
+    sendCommand(deviceId, paused ? 'stop_screencast' : 'start_screencast')
+  }
+
+  let visibilityBound = false
+
+  function bindVisibility(): void {
+    if (visibilityBound || typeof document === 'undefined') return
+    visibilityBound = true
+    document.addEventListener('visibilitychange', () => {
+      for (const deviceId of [...connectedDevices.value]) {
+        setScreencastPaused(deviceId, document.hidden)
+      }
+    })
+  }
+
   function disconnectAll(): void {
     for (const deviceId of [...connectedDevices.value]) {
       disconnect(deviceId)
@@ -422,6 +465,8 @@ export const useWebSocketStore = defineStore('websocket', () => {
     connect,
     disconnect,
     send,
+    sendCommand,
+    setScreencastPaused,
     disconnectAll,
     clearMessages,
   }

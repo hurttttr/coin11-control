@@ -182,6 +182,59 @@ async def test_task_timeout_fails_and_continues(engine):
     assert any("QUICK_OK" in line for line in t2.log_lines), "任务2日志应含 QUICK_OK 标记"
 
 
+async def test_task_idle_timeout_detects_hang(engine):
+    """脚本既不打印也不退出（while True 转死）→ 空闲阈值触发，不必等总时长
+
+    这是"中途卡住"的正确检测方式：脚本里 check_verify / find_farm_btn /
+    "升级赛车" 等循环在条件不满足时会永远转下去且不打印任何东西。
+    """
+    DEV = "test-device-idle"
+    t1 = await engine.enqueue(DEV, "sleep_forever.py")
+    t2 = await engine.enqueue(DEV, "quick.py")
+
+    engine.task_idle_timeout = 0.5  # 仅此测试启用极短空闲阈值
+    engine.task_timeout = None
+    await engine.start_queue(DEV)
+
+    await _wait_until(lambda: t1.status == "failed", timeout=10.0)
+    log1 = "\n".join(t1.log_lines)
+    assert "长时间无输出" in log1, f"应按卡死处理:\n{log1}"
+    assert t1.last_summary == "长时间无输出"
+
+    # 卡死不等同于用户取消：队列继续执行下一个任务
+    await _wait_until(lambda: t2.status == "completed", timeout=10.0)
+    assert any("QUICK_OK" in line for line in t2.log_lines)
+
+
+async def test_rerun_resets_state_and_logs(engine):
+    """重跑必须清掉上一轮日志与结束时间。
+
+    旧实现保留 log_lines / finished_at：上一轮的"[系统] 任务执行超时"留在
+    新一轮日志中间，看起来就像"本轮中途超时"；finished_at 还会早于 started_at。
+    """
+    DEV = "test-device-rerun"
+    t1 = await engine.enqueue(DEV, "sleep_forever.py")
+
+    engine.task_timeout = 0.3
+    await engine.start_queue(DEV)
+    await _wait_until(lambda: t1.status == "failed", timeout=10.0)
+    assert t1.finished_at is not None
+    assert t1.run_count == 1
+
+    # 重跑：总时长放开，避免再次超时
+    engine.task_timeout = None
+    await engine.start_queue(DEV)
+    await _wait_until(lambda: t1.status == "running", timeout=10.0)
+
+    # 运行中就不能残留上一轮的结束时间（否则 finished_at < started_at）
+    assert t1.finished_at is None, "重跑开始后必须清空 finished_at"
+    assert t1.run_count == 2
+    assert t1.log_lines[0] == "[系统] 第 2 次执行（上次：任务执行超时）"
+    assert "[系统] 任务执行超时" not in list(t1.log_lines)[1:], "上一轮超时标记必须被清掉"
+
+    await engine.stop_queue(DEV)
+
+
 async def test_log_lines_capped(engine):
     """回归：log_lines 使用 deque 有上限，to_dict/get_replay_logs 切片仍正确"""
     from app.services.task_engine import Task
