@@ -186,7 +186,7 @@ wheels = [
 
 [[package]]
 name = "coin11-control"
-version = "0.4.3"
+version = "0.4.4"
 source = { virtual = "." }
 dependencies = [
     { name = "fastapi" },

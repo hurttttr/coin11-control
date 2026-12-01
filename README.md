@@ -4,7 +4,7 @@
 
 **多设备安卓自动化任务控制平台**
 
-[![Version](https://img.shields.io/badge/版本-v0.4.3-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
+[![Version](https://img.shields.io/badge/版本-v0.4.4-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white)]()
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white)]()
 [![Vue 3](https://img.shields.io/badge/Frontend-Vue_3-4FC08D?style=flat-square&logo=vue.js&logoColor=white)]()
@@ -270,6 +270,32 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 > 各版本说明已折叠，点击版本行展开详情。
 
 <details open>
+<summary><strong>v0.4.4 (2026-12-01)</strong> — 🔌 Docker 下 ADB 配对修复（身份卷权限）</summary>
+
+**🐛 关键修复：**
+- 🔌 **Docker 部署 `adb pair` 报 `protocol fault (couldn't read status length): Success`** —
+  镜像以 `app(10001)` 运行，但命名卷 `adb-identity:/home/app/.android` 首次创建时挂载点归
+  `root:root`，`adb keygen` 报 `Permission denied`、生成不出 `adbkey`，配对于是在 TLS 握手前
+  直接断开。末尾的 `Success` 只是错误码残留 —— TCP 确实连上了，但配对并未成功；
+  与 ADB 版本、容器网络无关。
+- 🐳 **镜像预建 ADB 目录** — `/home/app/.android` 归属 `app`，Docker 创建命名卷时会继承该
+  属主，全新部署不再踩坑
+- 🚪 **容器入口脚本** — 新增 `docker-entrypoint.sh`：启动时检查 `/app/data` 与
+  `/home/app/.android` 属主，非 `10001:10001` 即 `chown -R` 修正，再用 `setpriv` 降权运行
+  主进程。已存在的 root 属主旧卷升级后自动修复，不必手工 chown
+
+**🔌 部署：**
+- `docker-compose.yml` 精简注释并按「基础配置 / ⚠️必改 / 可选」分段；
+  `LAN_SUBNET_OVERRIDE` 改为默认启用（唯一必改项：换成自己的局域网网段）
+- 出网代理（`HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`）单独成块、标注可选：
+  `NO_PROXY` 必须排除内网网段，否则容器访问手机会被代理劫持，ADB 连接直接失败
+
+**📖 文档：**
+- README 补充上述报错的成因、手工修复命令与代理配置注意事项
+
+</details>
+
+<details>
 <summary><strong>v0.4.3 (2026-11-08)</strong> — ⏱️ 任务超时可控 + 截图流按需采集</summary>
 
 **✨ 新功能：**
