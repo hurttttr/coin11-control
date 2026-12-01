@@ -10,7 +10,7 @@ from functools import lru_cache
 from importlib import metadata
 
 # 与 pyproject.toml 的 version 保持一致；包未安装（源码直跑 / Docker 只装依赖）时回退
-_VERSION_FALLBACK = "0.4.4"
+_VERSION_FALLBACK = "0.5.0"
 
 
 @lru_cache

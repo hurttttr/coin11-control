@@ -1,7 +1,8 @@
 ﻿# start.ps1 — 一键启动生产模式：uvicorn 托管 API + frontend-dist，自动打开浏览器
 # 端口单一来源 8000（与 app/core/config.py 默认 HOST/PORT 一致）。
 $ErrorActionPreference = "Stop"
-$Root = $PSScriptRoot
+# 脚本位于 <仓库根>/scripts/，仓库根即其上一级
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $Port = 8000
 Set-Location $Root
 

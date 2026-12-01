@@ -2,7 +2,8 @@
 # 职责: uv -> uv sync（自动装 CPython 3.12 + 建 .venv）-> 前端构建 -> adb / tesseract 检查
 # 一切路径从本脚本位置推导，无硬编码盘符；端口单一来源 8000（仅提示用）。
 $ErrorActionPreference = "Stop"
-$Root = $PSScriptRoot
+# 脚本位于 <仓库根>/scripts/，仓库根即其上一级
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 Set-Location $Root
 
 function Write-Step([string]$Msg)  { Write-Host "`n==> $Msg" -ForegroundColor Cyan }

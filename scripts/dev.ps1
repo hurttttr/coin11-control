@@ -2,7 +2,8 @@
 # 后端: http://127.0.0.1:8000 (API 文档 /docs)；前端: http://localhost:6173
 # 开发模式下 frontend-dist 不参与（app 未挂载 SPA，前端直连 vite dev server）。
 $ErrorActionPreference = "Stop"
-$Root = $PSScriptRoot
+# 脚本位于 <仓库根>/scripts/，仓库根即其上一级
+$Root = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
 $Port = 8000
 Set-Location $Root
 

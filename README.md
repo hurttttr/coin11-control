@@ -4,7 +4,7 @@
 
 **多设备安卓自动化任务控制平台**
 
-[![Version](https://img.shields.io/badge/版本-v0.4.4-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
+[![Version](https://img.shields.io/badge/版本-v0.5.0-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white)]()
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white)]()
 [![Vue 3](https://img.shields.io/badge/Frontend-Vue_3-4FC08D?style=flat-square&logo=vue.js&logoColor=white)]()
@@ -49,7 +49,7 @@
 **🐳 DevOps**
 - Docker 多阶段构建
 - GitHub Actions 测试 + 自动打包
-- 一键启动脚本（`.bat` / `.ps1`）
+- 一键启动脚本（`scripts/`：`setup` / `start` / `dev`，含 `.bat` 双击壳）
 - 版本管理页：更新实时进度 / 日志、GitHub 仓库地址配置、一键重新克隆
 
 **🔒 安全**
@@ -72,7 +72,7 @@
 | **Python** ≥ 3.12 | 推荐使用 [uv](https://docs.astral.sh/uv/) |
 | **ADB** | Android Debug Bridge，需在 PATH 或 `.env` 配置 |
 | **Git** | coin11-tb 仓库自动拉取 |
-| **Node.js** ≥ 20（可选） | 构建前端产物 `frontend-dist/` 或本地开发前端时需要；缺失时 `setup.bat` / `start.bat` 会自动跳过并提示 |
+| **Node.js** ≥ 20（可选） | 构建前端产物 `frontend-dist/` 或本地开发前端时需要；缺失时 `scripts/setup.bat` / `scripts/start.bat` 会自动跳过并提示 |
 
 ### ADB 安装
 
@@ -104,12 +104,12 @@ sudo apt install android-tools-adb
 **新电脑三步走（Windows）**：
 
 1. 安装 [uv](https://docs.astral.sh/uv/)：`winget install astral-sh.uv`（或官方脚本 `powershell -c "irm https://astral.sh/uv/install.ps1 | iex"`）
-2. 双击 **`setup.bat`** — 环境一键初始化：`uv sync` 自动安装 CPython 3.12 并创建 .venv（含 coin11-tb 任务脚本全部依赖）→ 构建前端产出 `frontend-dist/`（需 Node 20+，缺失时跳过并给安装指引，之后 `start.bat` 检测到缺失也会自动补建）→ 检查 adb / tesseract。幂等可重复运行。
-3. 双击 **`start.bat`** — 启动服务并自动打开浏览器。前后端同端口：**http://127.0.0.1:8000**（页面 + API + 文档 `/docs`）。
+2. 双击 **`scripts\setup.bat`** — 环境一键初始化：`uv sync` 自动安装 CPython 3.12 并创建 .venv（含 coin11-tb 任务脚本全部依赖）→ 构建前端产出 `frontend-dist/`（需 Node 20+，缺失时跳过并给安装指引，之后 `scripts\start.bat` 检测到缺失也会自动补建）→ 检查 adb / tesseract。幂等可重复运行。
+3. 双击 **`scripts\start.bat`** — 启动服务并自动打开浏览器。前后端同端口：**http://127.0.0.1:8000**（页面 + API + 文档 `/docs`）。
 
-**开发模式**：双击 `dev.bat`（并行：后端 uvicorn --reload 8000 + 前端 vite dev 6173，改前端热更新）；或两个终端分别跑 `uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000` 与 `cd frontend && npm run dev`。
+**开发模式**：双击 `scripts\dev.bat`（并行：后端 uvicorn --reload 8000 + 前端 vite dev 6173，改前端热更新）；或两个终端分别跑 `uv run uvicorn app.main:app --reload --host 127.0.0.1 --port 8000` 与 `cd frontend && npm run dev`。
 
-**生产模式（单端口）**：`start.bat` / Docker 均为单端口 8000 —— 后端 uvicorn 托管 `frontend-dist/`（SPA history 路由回退 index.html），API 走 `/api/*`、WS 走 `/ws/*`，无需单独起前端服务。
+**生产模式（单端口）**：`scripts\start.bat` / Docker 均为单端口 8000 —— 后端 uvicorn 托管 `frontend-dist/`（SPA history 路由回退 index.html），API 走 `/api/*`、WS 走 `/ws/*`，无需单独起前端服务。
 
 ```bash
 git clone https://github.com/hurttttr/coin11-control.git
@@ -267,9 +267,41 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 
 ## 📦 版本发布说明
 
-> 各版本说明已折叠，点击版本行展开详情。
+> 版本说明按 `0.x` 系列分组折叠：先展开系列，再展开具体版本。
 
 <details open>
+<summary><strong>0.5.x — 设备详情页布局重构</strong></summary>
+
+<details open>
+<summary><strong>v0.5.0 (2026-12-02)</strong> — 🖥️ 设备详情页重排：小屏一屏可见 + 竖屏画面 + 日志占比</summary>
+
+**✨ 界面（对应 Issue #2）：**
+
+- 🖥️ **设备详情页重新分栏** — 左列「任务队列 + 终端日志」上下分，右列「实时设备画面」跨两行
+  占满整列高度；整页高度锁定视口（`100dvh - 上下留白`），1366×768 下不再需要整页滚动
+  （此前整页约 1088px，日志被挤出屏幕）
+- 📱 **画面按竖屏比例自适应** — 去掉写死的 `aspect-ratio: 16/9`：手机截图是 9:19.5 竖屏，
+  塞进横向容器后有效画面只占约 1/4、两侧全是黑边；现在容器撑满网格行、图片等比缩放居中
+- 📜 **终端日志增加屏占比** — 日志区改为占视口约 30% 且始终完整可见（原来是页面底部一个
+  固定 500px 高的区块，小屏上大半看不到）；`LogViewer` 新增 `fill` 模式，其他页面行为不变
+- 🪟 **小屏更友好** — 页面留白改为 `clamp()` 随视口收缩；侧栏 ≤1600px 收窄到 232px、
+  ≤1180px 收成 76px 图标栏（标签隐藏后补 `aria-label`，不影响读屏）
+- 📐 **≤900px 单列堆叠** — 窄屏下任务区 / 画面 / 日志纵向排列，整页恢复自然滚动
+
+**🧹 工程整理：**
+
+- 📁 **启动脚本收进 `scripts/`** — `setup` / `start` / `dev` 六个文件从仓库根移入 `scripts\`，
+  根目录只留标准配置与 Docker 文件；`.bat` 双击壳逻辑不变，`.ps1` 自行推导仓库根目录
+- 📖 **README 结构描述纠错** — 移除已删除的 `ci.yml` 条目、修正测试目录说明与脚本路径
+
+</details>
+
+</details>
+
+<details>
+<summary><strong>0.4.x — monorepo 化 / 版本管理页 / Docker 完善</strong></summary>
+
+<details>
 <summary><strong>v0.4.4 (2026-12-01)</strong> — 🔌 Docker 下 ADB 配对修复（身份卷权限）</summary>
 
 **🐛 关键修复：**
@@ -370,6 +402,11 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 
 </details>
 
+</details>
+
+<details>
+<summary><strong>0.3.x — 稳定性与安全加固</strong></summary>
+
 <details>
 <summary><strong>v0.3.1 (2026-08-26)</strong> — 🚀 远程连接/ADB 配对输入优化 + 死代码清理</summary>
 
@@ -422,6 +459,11 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 
 </details>
 
+</details>
+
+<details>
+<summary><strong>0.2.x — 自动任务 + ADB 无线配对</strong></summary>
+
 <details>
 <summary><strong>v0.2.1 (2026-08-14)</strong> — 🐛 修复：设备自动任务不再依赖打开网页，后端启动即自动工作</summary>
 
@@ -450,6 +492,11 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 
 </details>
 
+</details>
+
+<details>
+<summary><strong>0.1.x — 初始版本</strong></summary>
+
 <details>
 <summary><strong>v0.1.0 (2026-07-21)</strong> — 🎬 初始版本</summary>
 
@@ -458,6 +505,8 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 - WebSocket 实时日志 & 截图流
 - coin11-tb 仓库自动拉取与版本更新
 - 前端 Vue 3 + Pinia + Vite
+
+</details>
 
 </details>
 
@@ -492,22 +541,22 @@ coin11-control/
 │   └── schemas/device.py       # Pydantic 模型
 ├── coin11_tb/                  # coin11-tb 脚本仓库（运行时自动 clone）
 ├── frontend/                   # 前端源码（monorepo，本仓库内）
-├── frontend-dist/              # 前端构建产物（setup.bat / start.bat 自动构建，已 gitignore）
+├── frontend-dist/              # 前端构建产物（scripts/setup.bat、start.bat 自动构建，已 gitignore）
 ├── tests/
-│   ├── unit/                   # 单元测试（7 个文件）
+│   ├── unit/                   # 单元测试（后端）
 │   └── integration/
 ├── .github/workflows/
-│   ├── ci.yml                  # 测试 + lint
-│   └── docker-build.yml        # 镜像构建与推送
+│   └── docker-build.yml        # 测试闸门 + 镜像构建与推送（tag v* 触发）
 ├── .env.example
 ├── requirements.txt            # 运行时依赖（uv export 生成：仅后端依赖）
 ├── requirements-dev.txt        # 测试/lint 依赖（uv export 生成）
 ├── requirements-coin11tb-docker.txt  # 任务脚本依赖（uv export 生成：coin11tb 组，torch 除外）
 ├── Dockerfile
 ├── docker-compose.yml
-├── setup.bat / setup.ps1       # 环境一键初始化（幂等）
-├── start.bat / start.ps1       # 一键启动（uvicorn 8000 + 自动打开浏览器）
-└── dev.bat / dev.ps1           # 开发模式（后端 reload + 前端 vite dev）
+└── scripts/                    # Windows 本地启动脚本（.bat 为双击壳，逻辑在同名 .ps1）
+    ├── setup.bat / .ps1        # 环境一键初始化（幂等）
+    ├── start.bat / .ps1        # 一键启动（uvicorn 8000 + 自动打开浏览器）
+    └── dev.bat / .ps1          # 开发模式（后端 reload + 前端 vite dev）
 ```
 
 ---
@@ -548,7 +597,7 @@ WebSocket 连接（close code 4001），表现为 **实时设备画面一直「�
 因此：
 - **本地使用（`HOST=127.0.0.1`，仅回环监听）**：保持默认值即可
 - **对外暴露**：修改 `WS_AUTH_TOKEN` 后，需在 `frontend/.env.local` 设置
-  `VITE_WS_TOKEN=<新值>` 并重新构建前端（`cd frontend && npm run build`，或重跑 `setup.bat`），
+  `VITE_WS_TOKEN=<新值>` 并重新构建前端（`cd frontend && npm run build`，或重跑 `scripts/setup.bat`），
   否则实时功能不可用
 
 ### 🔒 对外暴露时的建议
