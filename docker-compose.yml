@@ -6,22 +6,28 @@ services:
     ports:
       - "8000:8000"
     environment:
-      - HOST=0.0.0.0            # 容器内必须 0.0.0.0，否则端口映射打不通
+      # ---- 基础配置（默认即可，不用改） ----
+      - HOST=0.0.0.0            # 必须 0.0.0.0，否则容器端口映射打不通
       - PORT=8000
       - ADB_PATH=adb
-      # 宿主机局域网网段：前端连接/配对输入框据此自动预填
-      # - LAN_SUBNET_OVERRIDE=192.168.31
-      # 出网代理：NO_PROXY 必须排除内网，否则访问手机会被代理劫持导致 ADB 失败
+
+      # ---- ⚠️ 必改：换成你的局域网网段（NAS 的 IP 前三段） ----
+      # 不填则前端「连接/配对」输入框无法预填网段，只能手填完整 IP
+      - LAN_SUBNET_OVERRIDE=192.168.31
+
+      # ---- 可选：出网代理（拉 GitHub/GHCR 慢才需要，不用就整段忽略） ----
+      # NO_PROXY 必须排除内网，否则容器访问手机会被代理劫持导致 ADB 失败
       # - HTTP_PROXY=http://192.168.31.3:7892
       # - HTTPS_PROXY=http://192.168.31.3:7892
       # - NO_PROXY=localhost,127.0.0.1,::1,192.168.31.0/24,172.16.0.0/12
-      # 任务限额 / 截图帧率（默认值即下列数值，<=0 表示不限制）
+      # ---- 可选段结束 ----
+
+      # ---- 可选：任务限额 / 截图帧率 / WS token（默认值即下列数值，<=0 不限制） ----
       # - TASK_TIMEOUT_SECONDS=3600
       # - TASK_IDLE_TIMEOUT_SECONDS=600
       # - SCREENCAST_FPS=2.0
       # - SCREENCAST_FPS_DURING_TASK=1.0
-      # WS token 在构建期已同时注入前后端，改它必须重建镜像，否则实时画面/日志 403
-      # - WS_AUTH_TOKEN=coin11-control-token
+      # - WS_AUTH_TOKEN=coin11-control-token   # 构建期已注入前后端，改了必须重建镜像
     volumes:
       - ./coin11-data:/app/data
       # 必须对容器内 app(10001) 可写，否则 adbkey 生成失败 → adb pair 报 protocol fault
