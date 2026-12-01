@@ -45,6 +45,8 @@ function navigate(item: NavItem): void {
         v-for="item in navItems"
         :key="item.path"
         :class="['nav-item', { active: isActive(item) }]"
+        :title="item.name"
+        :aria-label="item.name"
         @click="navigate(item)"
       >
         <span class="nav-icon">{{ item.icon }}</span>
@@ -178,5 +180,48 @@ function navigate(item: NavItem): void {
   font-size: 11px;
   color: var(--text-muted);
   letter-spacing: 1px;
+}
+
+/* ── 中等屏幕：图标模式 ──
+   与 global.css 中 --sidebar-width: 76px 的同断点配套。文案全部隐藏后，
+   导航的可访问名改由按钮上的 aria-label 提供（display:none 会把文字移出无障碍树），
+   鼠标悬停提示则由 title 承担。 */
+@media (max-width: 1180px) {
+  .logo-text,
+  .logo-subtitle,
+  .nav-label,
+  .nav-indicator {
+    display: none;
+  }
+
+  .nav-header {
+    padding: 20px 0;
+    display: flex;
+    justify-content: center;
+  }
+
+  .logo {
+    justify-content: center;
+    gap: 0;
+  }
+
+  .nav-items {
+    padding: 12px 8px;
+  }
+
+  .nav-item {
+    justify-content: center;
+    padding: 12px 0;
+  }
+
+  .nav-icon {
+    width: auto;
+    font-size: 18px;
+  }
+
+  .nav-footer {
+    padding: 12px 0;
+    text-align: center;
+  }
 }
 </style>

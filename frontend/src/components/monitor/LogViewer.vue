@@ -7,6 +7,8 @@ import DOMPurify from 'dompurify'
 
 const props = defineProps<{
   deviceId: string
+  /** 撑满父级高度（父级需给出确定高度）。默认 false 时沿用 500px 上限。 */
+  fill?: boolean
 }>()
 
 const wsStore = useWebSocketStore()
@@ -123,7 +125,7 @@ function clearLogs(): void {
 </script>
 
 <template>
-  <div class="log-viewer">
+  <div class="log-viewer" :class="{ fill: props.fill }">
     <div class="log-header">
       <span class="log-title">
         <span class="log-indicator" /> 终端日志
@@ -180,6 +182,20 @@ function clearLogs(): void {
   overflow: hidden;
   display: flex;
   flex-direction: column;
+}
+
+/* fill 模式：高度交给父级分配（设备详情页把剩余视口给日志），
+   内部 .log-content 用 flex:1 吃掉标题栏以外的全部高度。 */
+.log-viewer.fill {
+  flex: 1 1 auto;
+  height: 100%;
+  min-height: 0;
+}
+
+.log-viewer.fill .log-content {
+  flex: 1 1 auto;
+  min-height: 0;
+  max-height: none;
 }
 
 .log-header {

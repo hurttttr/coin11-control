@@ -23,6 +23,11 @@
   --sidebar-width: 260px;
   --header-height: 0px;
 
+  /* 页面留白 / 区块间距：随视口收缩，笔记本小屏（1366×768）比大屏少留约 20px */
+  --content-pad-y: clamp(16px, 2.2vw, 32px);
+  --content-pad-x: clamp(16px, 2.6vw, 36px);
+  --gap-page: clamp(12px, 1.4vw, 20px);
+
   /* Font size tokens */
   --font-size-xs: 12px;
   --font-size-sm: 13px;
@@ -30,6 +35,20 @@
   --font-size-lg: 18px;
   --font-size-xl: 22px;
   --font-size-2xl: 28px;
+}
+
+/* 侧边栏在中等屏幕上收窄，把宽度让给内容区（小屏笔记本常见的 1280/1366）。
+   ≤1180px 时只保留图标（见 SideNav.vue 的同断点规则），正文宽度不再被导航挤压。 */
+@media (max-width: 1600px) {
+  :root {
+    --sidebar-width: 232px;
+  }
+}
+
+@media (max-width: 1180px) {
+  :root {
+    --sidebar-width: 76px;
+  }
 }
 
 /* ========== 浏览器默认样式重置 ==========

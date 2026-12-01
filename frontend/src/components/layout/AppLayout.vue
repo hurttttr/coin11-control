@@ -35,7 +35,7 @@ import UpdateBanner from '@/components/common/UpdateBanner.vue'
 
 .content-area {
   flex: 1;
-  padding: 36px 40px;
+  padding: var(--content-pad-y) var(--content-pad-x);
   width: 100%;
 }
 

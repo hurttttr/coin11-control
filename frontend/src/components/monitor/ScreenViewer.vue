@@ -88,8 +88,8 @@ const isConnected = computed(() => wsStore.isConnected(props.deviceId))
 <style scoped>
 .screen-viewer {
   width: 100%;
-  aspect-ratio: 16 / 9;
-  min-height: 320px;
+  height: 100%;
+  min-height: 240px;
   background: #000;
   border-radius: 8px;
   overflow: hidden;
@@ -128,12 +128,15 @@ const isConnected = computed(() => wsStore.isConnected(props.deviceId))
 }
 
 /* ── 占位 ── */
+/* 绝对定位铺满容器：容器高度由父级（网格行 / min-height）决定，
+   用 height:100% 在 height:auto 的场景下会失效，占位内容会跑到顶部。 */
 .screen-placeholder {
+  position: absolute;
+  inset: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  height: 100%;
   color: var(--text-muted);
 }
 
@@ -164,8 +167,13 @@ const isConnected = computed(() => wsStore.isConnected(props.deviceId))
   margin-bottom: 12px;
 }
 
-/* ── 截图 ── */
+/* ── 截图 ──
+   不再用固定 16:9 的容器：手机截图是竖屏（约 9:19.5），塞进 16:9 会在左右留出
+   大片黑边、有效像素只占约 1/4。现在容器高度由父级（网格行）决定，图片铺满容器
+   并用 object-fit: contain 等比缩放到「宽/高先到边界的一边」，多余部分即卡片底色，
+   等同于无黑边的居中显示。 */
 .screen-image {
+  display: block;
   width: 100%;
   height: 100%;
   object-fit: contain;
