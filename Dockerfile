@@ -85,10 +85,23 @@ RUN rm -rf frontend
 COPY --from=frontend-builder /app/frontend-dist /app/frontend-dist
 
 # 运行期数据目录：coin11_tb 克隆、auto_task_settings.json 放在这里，
-# 由 docker-compose 用命名卷持久化（重建容器不丢失）。
+# 由 docker-compose 挂载持久卷（重建容器不丢失）。
 RUN mkdir -p /app/data && chown -R app:app /app/data
 
-USER app
+# ADB 身份目录：必须预建且归属 app。
+# Docker 首次创建【命名卷】时，会把镜像中该挂载点目录的属主/权限复制进卷；
+# 镜像里不存在这个目录 → 卷就是 root:root → 容器内 app 生成不了 adbkey →
+# `adb pair` 在协议握手阶段直接断开，报 "protocol fault (couldn't read status length): Success"。
+RUN install -d -o app -g app -m 700 /home/app/.android
+
+# 入口脚本：以 root 兜底修正【已存在的】旧卷属主，然后降权到 app 启动主进程
+COPY docker-entrypoint.sh /usr/local/bin/docker-entrypoint.sh
+RUN chmod 0755 /usr/local/bin/docker-entrypoint.sh
+
+# 这里以 root 启动只是为了入口脚本能 chown 挂载卷；主进程会被 setpriv
+# 立即降权到 app(10001)，不会以 root 身份运行。
+USER root
+ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 
 # 生产环境配置
 # 注意：CORS_ORIGINS 不要设 "*"（应用层会因此强制关闭 allow_credentials）。

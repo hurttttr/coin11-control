@@ -157,8 +157,23 @@ CPU 版 `torch`），因此体积较大（约 2GB）。若只需要 API 与设�
 docker build --build-arg WITH_SCRIPT_DEPS=0 -t coin11-control:slim .
 ```
 
-`docker compose` 已配置命名卷 `coin11-data`，持久化 coin11-tb 克隆与自动任务配置，
-重建容器不会丢失。
+`docker compose` 已配置两个持久化点：bind mount `./coin11-data:/app/data`（coin11-tb 克隆与自动任务
+配置，便于直接查看/备份）与命名卷 `adb-identity:/home/app/.android`（ADB 身份密钥），重建容器都不会丢失。
+
+**ADB 配对报 `protocol fault (couldn't read status length): Success`？**
+几乎都是 `adb-identity` 卷权限问题：卷被创建成 `root:root`，容器内 `app(10001)` 写不了，
+`adbkey` 生成失败，配对在协议握手前就断开（`Success` 只是 TCP 连上了，不是配对成功）。
+镜像已预建 `/home/app/.android` 并由入口脚本在启动时修正旧卷属主，正常无需处理；
+若历史卷仍是 root，手动修一次：
+
+```bash
+docker run --rm -v coin11-control_adb-identity:/v alpine chown -R 10001:10001 /v
+docker compose restart
+```
+
+**访问 GitHub / GHCR 超时**：在 compose 的 `environment` 里加 `HTTP_PROXY` / `HTTPS_PROXY`，
+并务必让 `NO_PROXY` 排除 `localhost` 与内网网段，否则容器访问局域网手机会被代理劫持，
+ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 
 ---
 

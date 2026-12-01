@@ -1,19 +1,31 @@
 services:
   server:
     # 直接拉取 GHCR 公开镜像；升级：docker compose pull && docker compose up -d
-    # 固定版本可把 latest 换成具体 tag（如 0.4.0）；本地构建改回 build: { context: ., dockerfile: Dockerfile }
+    # 想固定版本就把 latest 换成具体 tag（如 0.4.3）；本地构建改回
+    # build: { context: ., dockerfile: Dockerfile }
     image: ghcr.io/hurttttr/coin11-control:latest
     container_name: coin11-control
     ports:
       - "8000:8000"
     environment:
+      # 容器内必须监听 0.0.0.0 —— 写 127.0.0.1 会让端口映射打不通（UI 无法访问）
       - HOST=0.0.0.0
       - PORT=8000
-      - ADB_PATH=adb
       # 容器内只能走 WiFi ADB（无法透传 USB 设备）；ADB_PATH=adb 即可
+      - ADB_PATH=adb
       # Docker 部署必配：容器内只能探测到虚拟网桥网段，无法得知宿主机局域网，
-      # 显式指定后前端连接/配对输入框会自动预填正确网段
+      # 显式指定后前端连接/配对输入框会自动预填正确网段。
+      # 值填宿主机所在局域网的前三段（192.168.31.167 → 192.168.31）
       # - LAN_SUBNET_OVERRIDE=192.168.31
+      #
+      # ---- 出网代理（可选，国内网络拉 GitHub / GHCR / pip 超时时用）----
+      # 有旁路由 / 代理时取消注释并改成实际地址。
+      # ⚠️ NO_PROXY 必须排除 localhost、内网网段和 Docker 网段：否则容器访问
+      # 局域网手机会被代理劫持，ADB 连接与配对会直接失败。
+      # - HTTP_PROXY=http://192.168.31.3:7892
+      # - HTTPS_PROXY=http://192.168.31.3:7892
+      # - NO_PROXY=localhost,127.0.0.1,::1,192.168.31.0/24,172.16.0.0/12
+      #
       # WS token 已在镜像构建期同时注入前端 bundle 与后端（默认 coin11-control-token）。
       # 运行期覆盖会使前端 bundle 旧值失配（WS 全部 403）；需改 token 时应
       # 用 --build-arg WS_AUTH_TOKEN=<新值> 重建镜像，并同步设置此变量。
@@ -31,10 +43,16 @@ services:
     volumes:
       # 持久化：coin11_tb 克隆 + 自动任务配置等运行时数据，重建容器不丢失
       - ./coin11-data:/app/data
-      # 持久化 ADB 身份（adbkey）—— 重建容器不丢；如需与宿主机同身份（手机已授权过
-      # 宿主机 adb 的设备免重新授权），把宿主机 ~/.android/adbkey(.pub) 拷入该卷并
-      # chown app:app、chmod 600 adbkey
-      - ./adb-identity:/home/app/.android
+      # ADB 身份持久卷（adbkey / adbkey.pub 等），重建容器不丢，手机授权一次可长期复用。
+      # ⚠️ 该目录必须让容器内 app(10001) 可写：不可写时 adb 生成不了密钥，
+      #    `adb pair` 会报 "protocol fault (couldn't read status length): Success"
+      #    （"Success" 是误导，实际是配对握手前连接就断了）。
+      #    镜像已预建该目录（归属 app）+ 入口脚本会在启动时修正旧卷属主，
+      #    正常无需手工干预；若历史卷仍是 root，手动修一次即可：
+      #    docker run --rm -v coin11-control_adb-identity:/v alpine chown -R 10001:10001 /v
+      # 如需复用宿主机已授权身份：把宿主机 ~/.android/adbkey(.pub) 拷入该卷，
+      # chown 10001:10001、chmod 600 adbkey，手机端免重新授权。
+      - adb-identity:/home/app/.android
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status==200 else 1)"]
@@ -44,5 +62,6 @@ services:
       retries: 3
 
 volumes:
-  coin11-data:
+  # adb-identity 用命名卷（不改属主、不暴露宿主机路径）；./coin11-data 是 bind mount，
+  # 便于直接查看/备份 coin11-tb 克隆与配置，所以不需要在这里声明。
   adb-identity:
