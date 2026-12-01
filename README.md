@@ -561,6 +561,7 @@ coin11-control/
 │   └── schemas/device.py       # Pydantic 模型
 ├── coin11_tb/                  # coin11-tb 脚本仓库（运行时自动 clone）
 ├── frontend/                   # 前端源码（monorepo，本仓库内）
+├── demo/                       # 演示站（GitHub Pages 静态版 mock + 可选的 FastAPI 版）
 ├── frontend-dist/              # 前端构建产物（scripts/setup.bat、start.bat 自动构建，已 gitignore）
 ├── tests/
 │   ├── unit/                   # 单元测试（后端）
