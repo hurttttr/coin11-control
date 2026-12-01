@@ -38,7 +38,9 @@ const routes: RouteRecordRaw[] = [
 ]
 
 const router = createRouter({
-  history: createWebHistory(),
+  // BASE_URL 由 vite 的 base 决定：默认 '/'（本地/单端口部署行为不变），
+  // 部署到 GitHub Pages 的 /<repo>/ 子路径时由构建参数注入，避免路由与资源路径错位。
+  history: createWebHistory(import.meta.env.BASE_URL),
   routes,
 })
 

@@ -27,3 +27,6 @@ update_settings.json.tmp
 task_state.json
 # 本地工作区数据（记忆、截图等，不参与发布）
 .workbuddy/
+
+# 静态演示站构建产物（demo/fonts 需要入库：Linux 无中文字体，见 demo/make_demo_font.py）
+demo/.site/
