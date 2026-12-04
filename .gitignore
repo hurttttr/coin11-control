@@ -27,6 +27,8 @@ update_settings.json.tmp
 task_state.json
 # 本地工作区数据（记忆、截图等，不参与发布）
 .workbuddy/
+# WorkBuddy 应用卡描述文件（指向本机部署目录，库中无意义）
+.wbapp_*.genie
 
 # 静态演示站构建产物（demo/fonts 需要入库：Linux 无中文字体，见 demo/make_demo_font.py）
 demo/.site/
