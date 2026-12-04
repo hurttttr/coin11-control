@@ -149,12 +149,60 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 ## 🐳 Docker 部署
 
-项目使用**多阶段构建**，前端编译后与后端打包成单一镜像。
+项目使用**多阶段构建**，前端编译后与后端打包成单一镜像。仓库提供两份 compose，按宿主机选一份：
+
+| 宿主机 | 文件 | 设备接入方式 |
+|--------|------|--------------|
+| NAS / Linux | `docker-compose.yml` | 容器内直连。bridge 下需手输 IP；host 网络可自动发现 |
+| Windows + Docker Desktop | `docker-compose.windows.yml` | 复用宿主机的 adb server，发现与重连交给 Windows |
+
+> ⚠️ Docker 不支持 USB 设备透传，请使用 Wi-Fi ADB。
+
+### 方式一：NAS / Linux
+
+1. 打开 `docker-compose.yml`，把 `LAN_SUBNET_OVERRIDE` 改成 NAS 的 IP 前三段（如 NAS 是 `192.168.31.5` 就填 `192.168.31`）。
+2. 启动：
 
 ```bash
-# 拉取镜像并启动（GHCR 公开镜像，无需登录）
 docker compose up -d
+```
 
+3. 浏览器打开 `http://<NAS-IP>:8000`，在「连接」里输入手机 IP 的最后一段与端口完成连接。
+
+**想让手机自动被发现（免手输 IP）？** 在 `services.server` 下加一行 `network_mode: host`，同时删掉 `ports` 段（host 模式下端口映射无效），重启容器即可。容器内的 adb 会通过 mDNS 自动发现并连接已配对设备，手机开关无线调试后也能自动重连。注意：仅 Linux/NAS 有效，且手机需与 NAS 处于同一局域网（同一 VLAN、未开 AP 隔离）。
+
+### 方式二：Windows + Docker Desktop
+
+Windows 上 `network_mode: host` 拿不到局域网（Docker Desktop 跑在自己的 NAT 虚拟机里，容器只能看到 172.x），所以改由宿主机的 adb server 负责发现与连接，容器只当客户端——等价于「借用 Windows 上本来就能自动连接设备的那套能力」。
+
+1. **让宿主机的 adb server 常驻**（PowerShell，这个窗口别关）：
+
+```powershell
+adb kill-server
+adb -a nodaemon server    # 必须 -a，否则只监听 127.0.0.1:5037
+```
+
+2. **放行 Docker/WSL 网段**（只需执行一次，否则被 Windows 防火墙拦掉）：
+
+```powershell
+New-NetFirewallRule -DisplayName "adb 5037 for docker" -Direction Inbound `
+  -Protocol TCP -LocalPort 5037 -RemoteAddress 172.16.0.0/12 -Action Allow
+```
+
+3. **改 `docker-compose.windows.yml` 两处**：`LAN_SUBNET_OVERRIDE` 改成局域网 IP 前三段；`.android` 挂载路径里的用户名改成你自己的（默认 `C:/Users/Administrator/.android`）。
+
+4. **启动并验证**：
+
+```bash
+docker compose -f docker-compose.windows.yml up -d
+docker exec coin11-control adb devices    # 应与 Windows 上 adb devices 的输出一致
+```
+
+两个注意点：两端 `adb version` 必须一致（不一致时容器内客户端会先杀掉宿主机的 adb server，设备列表瞬间清空）；不要在容器里执行 `adb kill-server`，会连带杀掉 Windows 上那一个。
+
+### 通用说明
+
+```bash
 # 升级到新版本
 docker compose pull && docker compose up -d
 
@@ -162,10 +210,6 @@ docker compose pull && docker compose up -d
 docker run -d --name coin11-control -p 8000:8000 -v coin11-data:/app/data \
   ghcr.io/hurttttr/coin11-control:latest
 ```
-
-访问 **http://localhost:8000**（远程服务器替换为对应 IP）。
-
-> ⚠️ Docker 不支持 USB 设备透传，请使用 Wi-Fi ADB（`adb connect IP:5555`）
 
 镜像内已安装 coin11-tb 脚本的运行时依赖（`uiautomator2` / `opencv` / `easyocr` / `ddddocr` /
 CPU 版 `torch`），因此体积较大（约 2GB）。若只需要 API 与设备管理、不在容器内执行脚本，
@@ -175,10 +219,9 @@ CPU 版 `torch`），因此体积较大（约 2GB）。若只需要 API 与设�
 docker build --build-arg WITH_SCRIPT_DEPS=0 -t coin11-control:slim .
 ```
 
-`docker compose` 已配置两个持久化点：bind mount `./coin11-data:/app/data`（coin11-tb 克隆与自动任务
-配置，便于直接查看/备份）与命名卷 `adb-identity:/home/app/.android`（ADB 身份密钥），重建容器都不会丢失。
+持久化：两份 compose 都挂载 `./coin11-data:/app/data`（任务脚本与自动任务配置，便于直接查看/备份）。NAS 版另有命名卷 `adb-identity:/home/app/.android` 存 ADB 密钥；Windows 版改为只读挂载宿主机的 `.android` 目录，与 Windows 共用同一套密钥，因此不需要该卷。重建容器都不会丢失。
 
-**ADB 配对报 `protocol fault (couldn't read status length): Success`？**
+**ADB 配对报 `protocol fault (couldn't read status length): Success`？（NAS 版）**
 几乎都是 `adb-identity` 卷权限问题：卷被创建成 `root:root`，容器内 `app(10001)` 写不了，
 `adbkey` 生成失败，配对在协议握手前就断开（`Success` 只是 TCP 连上了，不是配对成功）。
 镜像已预建 `/home/app/.android` 并由入口脚本在启动时修正旧卷属主，正常无需处理；

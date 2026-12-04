@@ -1,0 +1,42 @@
+# Windows + Docker Desktop 部署
+#
+# 与 NAS 版的区别：容器不自己发现设备，改用 Windows 上已能自动连接设备的 adb server。
+# 用法：
+#   1. 改下面 2 处（LAN_SUBNET_OVERRIDE、.android 挂载路径）
+#   2. 宿主机开一个窗口常驻：adb kill-server 然后 adb -a nodaemon server
+#   3. docker compose -f docker-compose.windows.yml up -d
+# 详细步骤见 README「Docker 部署」章节。
+
+services:
+  server:
+    image: ghcr.io/hurttttr/coin11-control:latest
+    container_name: coin11-control
+    ports:
+      - "8000:8000"
+    # 容器访问宿主机 adb server 的入口
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    environment:
+      - HOST=0.0.0.0
+      - PORT=8000
+      - ADB_PATH=adb
+      # ⚠️ 需要修改：局域网 IP 前三段（如 192.168.31）
+      - LAN_SUBNET_OVERRIDE=192.168.31
+      # 以下三条指向宿主机的 adb server，不用改
+      # ADB_SERVER_SOCKET 给 adb 二进制，ANDROID_ADB_SERVER_* 给 adbutils/uiautomator2
+      - ADB_SERVER_SOCKET=tcp:host.docker.internal:5037
+      - ANDROID_ADB_SERVER_HOST=host.docker.internal
+      - ANDROID_ADB_SERVER_PORT=5037
+      # 其他可调项（任务限额 / 截图帧率 / WS token）见 README「配置说明」
+    volumes:
+      - ./coin11-data:/app/data
+      # ⚠️ 需要修改：换成你的用户目录，与 Windows 共用同一套 adbkey
+      # 只读挂载，启动日志里的 chown 警告可忽略
+      - C:/Users/Administrator/.android:/home/app/.android:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/api/health', timeout=4).status==200 else 1)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
