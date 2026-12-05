@@ -4,7 +4,7 @@
 
 **多设备安卓自动化任务控制平台**
 
-[![Version](https://img.shields.io/badge/版本-v0.5.0-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
+[![Version](https://img.shields.io/badge/版本-v0.5.1-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white)]()
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white)]()
 [![Vue 3](https://img.shields.io/badge/Frontend-Vue_3-4FC08D?style=flat-square&logo=vue.js&logoColor=white)]()
@@ -158,6 +158,11 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 
 > ⚠️ Docker 不支持 USB 设备透传，请使用 Wi-Fi ADB。
 
+> 🧩 **架构支持**：镜像按 **x86_64（amd64）** 设计 —— Google 只为该架构发布 Linux 版
+> platform-tools，其中的 adb 带 mDNS 后端，才能自动发现并重连无线调试设备。
+> **ARM NAS（aarch64）会自动回退到 Debian 的 adb，该二进制裁掉了 mDNS 后端**，
+> 因此 ARM 机器上「自动发现」不可用，只能手输 IP 连接（见[方式一](#方式一nas--linux)末尾说明）。
+
 ### 方式一：NAS / Linux
 
 1. 打开 `docker-compose.yml`，把 `LAN_SUBNET_OVERRIDE` 改成 NAS 的 IP 前三段（如 NAS 是 `192.168.31.5` 就填 `192.168.31`）。
@@ -170,6 +175,18 @@ docker compose up -d
 3. 浏览器打开 `http://<NAS-IP>:8000`，在「连接」里输入手机 IP 的最后一段与端口完成连接。
 
 **想让手机自动被发现（免手输 IP）？** 在 `services.server` 下加一行 `network_mode: host`，同时删掉 `ports` 段（host 模式下端口映射无效），重启容器即可。容器内的 adb 会通过 mDNS 自动发现并连接已配对设备，手机开关无线调试后也能自动重连。注意：仅 Linux/NAS 有效，且手机需与 NAS 处于同一局域网（同一 VLAN、未开 AP 隔离）。
+
+**ARM NAS（aarch64）用不了自动发现。** 构建日志里会有这一行：
+
+```text
+[build] arm64 无官方 platform-tools，回退 Debian adb（无 mDNS 自动发现）
+```
+
+Google 没有发布 ARM 版 Linux platform-tools，镜像只能装 Debian 的 `android-tools-adb`（adb 34.x），
+它的 mDNS 后端在编译时就被裁掉了：`adb mdns check` 输出空行、`adb mdns services` 永远是空列表，
+**加 `network_mode: host` 也不会变好**。这类机器只能手动连接 —— 手机「开发者选项 → 无线调试」
+里查看当前端口（或用 `adb tcpip 5555` 固定为 5555），在网页「连接」里填 `IP:端口`；手机重启或
+关闭过无线调试后端口会变，需要重新连一次。
 
 ### 方式二：Windows + Docker Desktop
 
@@ -200,6 +217,16 @@ docker exec coin11-control adb devices    # 应与 Windows 上 adb devices 的�
 
 两个注意点：两端 `adb version` 必须一致（不一致时容器内客户端会先杀掉宿主机的 adb server，设备列表瞬间清空）；不要在容器里执行 `adb kill-server`，会连带杀掉 Windows 上那一个。
 
+### 手机没有自动出现？
+
+自动发现要同时满足「host 网络」+「镜像内 adb 支持 mDNS」，逐条排查：
+
+1. `docker exec coin11-control adb mdns check` 应输出 `mdns daemon version [adb discovery ...]`。
+   输出为空说明镜像里的 adb 被裁掉了 mDNS 后端（旧镜像用的是 Debian 编译的 adb），需要重建镜像。
+2. `docker exec coin11-control adb mdns services` 不是即时返回，实测约 8 秒后才列出设备，别只跑一次就下结论。
+3. 手机需 Android 11+ 且与 NAS 在同一 VLAN（访客网络、AP 隔离会挡掉组播）。
+4. ARM 架构 NAS 用不了自动发现：镜像会回退到 Debian adb（无 mDNS 后端），见[方式一](#方式一nas--linux)末尾的处理办法。
+
 ### 通用说明
 
 ```bash
@@ -211,15 +238,84 @@ docker run -d --name coin11-control -p 8000:8000 -v coin11-data:/app/data \
   ghcr.io/hurttttr/coin11-control:latest
 ```
 
-镜像内已安装 coin11-tb 脚本的运行时依赖（`uiautomator2` / `opencv` / `easyocr` / `ddddocr` /
-CPU 版 `torch`），因此体积较大（约 2GB）。若只需要 API 与设备管理、不在容器内执行脚本，
-可构建精简镜像：
+**镜像默认预装任务脚本依赖**（拉取约 790 MB / 本地解压约 3.1 GB），容器起来就能直接跑任务。
+这是权衡后的默认值：
+
+- 预装 = 一次性 790 MB 的**压缩层**拉取，registry 会缓存，升级只拉变化层，且容器启动即可用；
+- 不预装 = 镜像只要 141 MB，但首次任务得下 **1.5 GB 的 wheel**（pip 传的是未压缩 wheel，比
+  镜像层压缩后还大），国内实测 **18 分钟**，还要求宿主机能访问 PyPI——NAS / 内网 / 无代理环境
+  下会直接失败，用户看到的是"任务一启动就报错"。
+
+所以对"部署完就要跑签到脚本"的使用场景，预装的总下载量更小、且零等待。
+
+只做设备管理 / 调 API、不打算在容器里跑任务，或对镜像体积、带宽敏感时，可以构建精简镜像：
+脚本依赖改为**首次执行任务时**按需下载到持久卷 `/app/data/py-deps`，之后通过 `PYTHONPATH`
+注入任务子进程。
 
 ```bash
 docker build --build-arg WITH_SCRIPT_DEPS=0 -t coin11-control:slim .
 ```
 
-持久化：两份 compose 都挂载 `./coin11-data:/app/data`（任务脚本与自动任务配置，便于直接查看/备份）。NAS 版另有命名卷 `adb-identity:/home/app/.android` 存 ADB 密钥；Windows 版改为只读挂载宿主机的 `.android` 目录，与 Windows 共用同一套密钥，因此不需要该卷。重建容器都不会丢失。
+- 只开页面看设备、不跑任务 → 永远不会触发下载；
+- 下载一次即持久化：重建容器、升级镜像（需求文件未变）都不重复下载；
+- 安装进度实时写进任务日志（前端任务面板可见），失败原因也会写清楚；
+- 想部署后先预热、别让第一次任务干等十几分钟（实测清华源约 18 分钟），可手动触发：
+
+```bash
+curl -X POST "http://127.0.0.1:8000/api/deps/install"   # 后台安装
+curl "http://127.0.0.1:8000/api/deps"                   # 状态 + 最近 50 条安装日志
+```
+
+（预装镜像下 `GET /api/deps` 直接是 `ready`，上面的预热请求会返回 `started=false`，不会重复下载。）
+
+### pip 加速
+
+镜像里写了一份系统级 `/etc/pip.conf`，对**所有** pip 调用生效（构建期装后端依赖、构建期预装
+脚本依赖、运行期按需安装、以及手工 `docker exec pip`）：
+
+```ini
+[global]
+index-url = https://pypi.tuna.tsinghua.edu.cn/simple
+timeout = 30
+retries = 5
+disable-pip-version-check = true
+no-input = true
+```
+
+实测（同一网络）：官方 PyPI 约 60 kB/s 且频繁 15 秒 read timeout；清华 / 中科大 / 阿里
+镜像都在 MB/s 级。超时故意不设太大——镜像源够快，卡住时宁可靠 retries 尽快换下一个节点，
+而不是让安装"看起来卡死十分钟"。
+
+- 海外构建：`docker build --build-arg PYPI_INDEX_URL=https://pypi.org/simple .`
+  （CI 的 GitHub runner 在海外，已显式这么传）
+- 换镜像源：`--build-arg PYPI_INDEX_URL=https://mirrors.ustc.edu.cn/pypi/simple`
+- 内网源：运行期用环境变量覆盖（留空则用上面这份 pip.conf）
+
+```yaml
+environment:
+  - RUNTIME_DEPS_PIP_INDEX_URL=         # 留空 = 用镜像内 pip.conf；内网源就填地址
+  # - RUNTIME_DEPS_AUTO_INSTALL=0       # 精简镜像里想彻底关闭自动下载时用
+```
+
+torch 走 `download.pytorch.org` 的 CPU 轮子（PyPI 上的 linux `torch` 是 CUDA 构建，会连带
+`nvidia-*` 多占 ~2 GB），构建期与运行期都是如此，可用 `RUNTIME_DEPS_TORCH_INDEX_URL` 换源。
+
+离线 / 纯内网机器：直接用默认镜像（已预装依赖）`docker save` 带走即可：
+
+```bash
+docker save ghcr.io/hurttttr/coin11-control:latest | gzip > coin11.tar.gz
+# 拷到离线机器
+docker load -i coin11.tar.gz
+```
+
+> 升级镜像后若需求文件内容变了（依赖版本调整），首次任务会自动重装到干净目录；
+> 依赖本身（`/app/data/py-deps`）在持久卷里，不会因为 `docker compose pull` 丢失。
+>
+> 上游仓库若自带新增依赖，把它的 requirements 文件加进 `RUNTIME_DEPS_EXTRA_REQUIREMENTS`
+> （逗号分隔，相对项目根目录或绝对路径，如 `coin11_tb/requirements.txt`）即可自动一并安装，
+> 无需重建镜像。
+
+持久化：两份 compose 都挂载 `./coin11-data:/app/data`（任务脚本与自动任务配置，便于直接查看/备份）。NAS 版另有命名卷 `adb-identity:/home/app/.android` 存 ADB 密钥；Windows 版改为只读挂载宿主机的 `.android` 目录，与 Windows 共用同一套密钥，因此不需要该卷（脚本依赖改挂命名卷 `deps-data:/app/py-deps`，避开 Windows bind mount 上装数万个小文件极慢的问题）。重建容器都不会丢失。
 
 **ADB 配对报 `protocol fault (couldn't read status length): Success`？（NAS 版）**
 几乎都是 `adb-identity` 卷权限问题：卷被创建成 `root:root`，容器内 `app(10001)` 写不了，
@@ -302,6 +398,8 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 | `POST` | `/api/update/pull` | 启动异步更新任务（`202`，进度走 `/progress`） |
 | `GET` | `/api/update/progress` | 当前 / 最近一次更新任务的进度与日志 |
 | `GET` / `PUT` | `/api/update/settings` | 读取 / 保存 GitHub 仓库地址与跟踪分支 |
+| `GET` | `/api/deps` | 任务脚本依赖状态 + 最近 50 条安装日志 |
+| `POST` | `/api/deps/install` | 后台触发依赖安装（`?force=true` 强制重装） |
 | `POST` | `/api/update/reclone` | 备份旧目录并重新克隆（需 `{"confirm":true}`） |
 
 ### 版本管理（`/updates`）
@@ -331,9 +429,32 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 > 版本说明按 `0.x` 系列分组折叠：先展开系列，再展开具体版本。
 
 <details open>
-<summary><strong>0.5.x — 设备详情页布局重构</strong></summary>
+<summary><strong>0.5.x — 设备详情页布局重构 / Docker 自动发现</strong></summary>
 
 <details open>
+<summary><strong>v0.5.1 (2026-12-05)</strong> — 🔌 Docker 内无线调试自动发现（mDNS）</summary>
+
+**🐛 关键修复：**
+
+- 🔌 **容器里手机不会自动出现（只能手输 IP）** — 旧镜像装的是 Debian 的
+  `android-tools-adb`(34.0.5)，这个二进制在编译时就裁掉了 mDNS 后端：`adb mdns check`
+  输出空行、二进制里连 `_adb-tls-connect._tcp` 字符串都不存在、`adb mdns services`
+  永远返回空列表 —— 所以即使开了 `network_mode: host` 也换不来自动发现。现改为安装
+  官方 platform-tools 的 adb（37.0.3），`adb mdns check` 输出
+  `mdns daemon version [adb discovery 0.0.0]`，配对过的设备会被自动发现并重连。
+- 🧩 **架构回退** — Google 只提供 x86_64 版 Linux platform-tools；`arm64` 构建时打印
+  `[build] arm64 无官方 platform-tools，回退 Debian adb（无 mDNS 自动发现）` 并装回
+  Debian adb，行为与旧版一致（无 mDNS，只能手输 IP）。**x86_64 NAS 是本版本的目标环境**。
+
+**📖 文档：**
+
+- 🧩 **Docker 章节补架构支持说明** — 明确「x86_64 可自动发现 / ARM 不可用」及 ARM 的手动连接办法
+- 🔍 **新增「手机没有自动出现？」四步排查** — `mdns check` → `mdns services`（实测约 8 秒后
+  才有结果）→ VLAN / AP 隔离 → ARM 回退
+
+</details>
+
+<details>
 <summary><strong>v0.5.0 (2026-12-02)</strong> — 🖥️ 设备详情页重排：小屏一屏可见 + 竖屏画面 + 日志占比</summary>
 
 **✨ 界面（对应 Issue #2）：**
@@ -615,6 +736,7 @@ coin11-control/
 ├── requirements.txt            # 运行时依赖（uv export 生成：仅后端依赖）
 ├── requirements-dev.txt        # 测试/lint 依赖（uv export 生成）
 ├── requirements-coin11tb-docker.txt  # 任务脚本依赖（uv export 生成：coin11tb 组，torch 除外）
+├── requirements-torch-cpu.txt        # torch/torchvision CPU 钉版（构建期与运行时共用）
 ├── Dockerfile
 ├── docker-compose.yml
 └── scripts/                    # Windows 本地启动脚本（.bat 为双击壳，逻辑在同名 .ps1）

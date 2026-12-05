@@ -29,17 +29,47 @@ ENV WS_AUTH_TOKEN=${WS_AUTH_TOKEN}
 
 # 系统依赖:
 #   git                          -> repo_manager 运行时 clone/更新 coin11-tb 上游仓库
-#   android-tools-adb            -> 设备通信（容器只支持 WiFi ADB，见 docker-compose 注释）
+#   curl                         -> 构建期下载官方 platform-tools（见下）
 #   libgl1/libglib2.0-0/libgomp1 -> coin11-tb 脚本的 opencv-python / numpy 运行时系统库
 #   tesseract-ocr                -> pytesseract 只是 Python 包装层，OCR 需要这个二进制
+#
+# 刻意不装 android-tools-adb：Debian 编译的 adb 裁掉了 mDNS 后端 —— `adb mdns check`
+# 输出空行、`adb mdns services` 永远没有设备，容器内无法发现无线调试设备、只能手输 IP。
+# 官方 platform-tools 的 adb 才有 mDNS（配对过的手机会被自动发现并重连）。
 RUN apt-get update && apt-get install -y --no-install-recommends \
         git \
-        android-tools-adb \
+        curl \
         libgl1 \
         libglib2.0-0 \
         libgomp1 \
         tesseract-ocr \
     && rm -rf /var/lib/apt/lists/*
+
+# 官方 platform-tools 的 adb（含 mDNS 发现 → 配对过的手机会自动连接）。
+# 注意：Google 只提供 x86_64 版 Linux platform-tools —— amd64 用它；其它架构（ARM NAS）
+# 回退 Debian 的 android-tools-adb（无 mDNS，只能手输 IP 连接）。
+# 版本可用 --build-arg PLATFORM_TOOLS_VERSION=37.0.3 固定；不传则取最新。
+ARG PLATFORM_TOOLS_VERSION=""
+ARG TARGETARCH=""
+RUN set -eux; \
+    arch="${TARGETARCH:-$(dpkg --print-architecture)}"; \
+    if [ "$arch" = "amd64" ]; then \
+        url="https://dl.google.com/android/repository/platform-tools-latest-linux.zip"; \
+        if [ -n "${PLATFORM_TOOLS_VERSION}" ]; then \
+            url="https://dl.google.com/android/repository/platform-tools_r${PLATFORM_TOOLS_VERSION}-linux.zip"; \
+        fi; \
+        curl -fL --retry 3 --retry-delay 2 -o /tmp/pt.zip "$url"; \
+        python -c "import zipfile; zipfile.ZipFile('/tmp/pt.zip').extractall('/opt')"; \
+        rm -f /tmp/pt.zip; \
+        chmod 0755 /opt/platform-tools/adb; \
+        ln -sf /opt/platform-tools/adb /usr/local/bin/adb; \
+    else \
+        echo "[build] $arch 无官方 platform-tools，回退 Debian adb（无 mDNS 自动发现）"; \
+        apt-get update; \
+        apt-get install -y --no-install-recommends android-tools-adb; \
+        rm -rf /var/lib/apt/lists/*; \
+    fi; \
+    adb version
 
 # 后端运行时依赖（不含测试依赖；requirements-dev.txt 不装入镜像）
 COPY requirements.txt ./
