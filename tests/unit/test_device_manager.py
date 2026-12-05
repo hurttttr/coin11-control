@@ -42,6 +42,49 @@ def test_parse_devices_filters_tls_service_entries():
     assert devices[1]["model"] == "Mi10"
 
 
+def test_parse_devices_filters_mdns_instance_serial_even_with_model():
+    """mDNS 实例名形式的 serial 一律剔除（即使带 model 信息）
+
+    adb 通过 mDNS 自动连接时，设备会以 `adb-xxx._adb-tls-connect._tcp` 这种
+    服务名登记，它不是可寻址地址：前端会显示成乱码名，`adb -s` 和脚本里的
+    u2.connect() 也不认。真正的连接由 mdns_reconnect 用 IP:端口 建立。
+    """
+    out = (
+        "List of devices attached\n"
+        "adb-3B15B5012FF00000-2f6Jet._adb-tls-connect._tcp device "
+        "product:PJZ110 model:PJZ110 device:OP5D0DL1 transport_id:3\n"
+        "192.168.31.244:42171 device product:PJZ110 model:PJZ110 device:OP5D0DL1\n"
+    )
+    devices = DeviceManager._parse_devices_output(out)
+    assert [d["serial"] for d in devices] == ["192.168.31.244:42171"]
+    assert devices[0]["connection_type"] == "wifi"
+
+
+def test_drop_legacy_5555_when_tls_present():
+    """同 IP 同时有 TLS 端口与 legacy 5555 时，只保留 TLS 那条"""
+    devices = DeviceManager._drop_legacy_duplicates([
+        {"serial": "192.168.31.244:36729"},
+        {"serial": "192.168.31.244:5555"},
+    ])
+    assert [d["serial"] for d in devices] == ["192.168.31.244:36729"]
+
+
+def test_keep_5555_when_it_is_the_only_connection():
+    """只走 5555（没开无线调试）的设备不能被过滤掉"""
+    devices = DeviceManager._drop_legacy_duplicates([{"serial": "192.168.31.244:5555"}])
+    assert [d["serial"] for d in devices] == ["192.168.31.244:5555"]
+
+
+def test_drop_legacy_keeps_other_devices_untouched():
+    """不同 IP 的 5555 各算各的：A 有 TLS 时丢 A 的 5555，B 只有 5555 则保留"""
+    devices = DeviceManager._drop_legacy_duplicates([
+        {"serial": "192.168.31.244:36729"},
+        {"serial": "192.168.31.244:5555"},
+        {"serial": "192.168.31.81:5555"},
+    ])
+    assert [d["serial"] for d in devices] == ["192.168.31.244:36729", "192.168.31.81:5555"]
+
+
 def test_parse_devices_ignores_noise_and_unauthorized():
     """空输出 / 表头 / unauthorized 状态不应被解析为在线设备"""
     assert DeviceManager._parse_devices_output("") == []

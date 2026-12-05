@@ -45,6 +45,37 @@ if device_serial:
         return None
     utils._detect_and_select_user = _detect_user_patched
 
+    # Patch 3: 用「解析出的真实组件」启动应用
+    # 部分 ROM（实测 OnePlus / ColorOS）对
+    #   am start --user 0 -a android.intent.action.MAIN -c android.intent.category.LAUNCHER <pkg>
+    # 解析不到组件，返回 `unable to resolve Intent`；而 `cmd package resolve-activity` 能正确
+    # 给出 com.taobao.taobao/com.taobao.tao.welcome.Welcome。此时 start_app 会连续 3 次判定
+    # 「应用未成功启动」，整个任务在第一步就失败。这里改成先解析再 `-n` 启动，解析失败才回退原逻辑。
+    _orig_am_start = getattr(utils, "_am_start_with_user", None)
+    if _orig_am_start is not None:
+        def _am_start_with_user_patched(d, package_name, activity=None, user_id=None):
+            # 脚本里配了指定 activity 的，尊重原配置
+            if activity:
+                return _orig_am_start(d, package_name, activity=activity, user_id=user_id)
+            comp = None
+            try:
+                out = d.shell(f"cmd package resolve-activity --brief {{package_name}}").output or ""
+                for line in out.splitlines():
+                    line = line.strip()
+                    if "/" in line and not line.startswith("priority"):
+                        comp = line
+            except Exception as e:
+                print(f"[启动器] resolve-activity 失败: {{e}}")
+            if comp:
+                prefix = f"--user {{user_id}} " if user_id else ""
+                cmd = f"am start {{prefix}}-n {{comp}}"
+                print(f"执行命令: {{cmd}}")
+                d.shell(cmd)
+                return
+            return _orig_am_start(d, package_name, user_id=user_id)
+        utils._am_start_with_user = _am_start_with_user_patched
+        print("[启动器] 已注入 am start 组件解析补丁")
+
     print(f"[启动器] 已注入设备序列号: {{device_serial}}")
 else:
     print("[启动器] 未指定设备 serial，将使用原 select_device 逻辑")

@@ -19,6 +19,10 @@ logger = logging.getLogger(__name__)
 # 加短 TTL 避免每次请求都起子进程）
 DEVICES_CACHE_TTL = 2.0
 
+# `adb tcpip 5555` 打开的老式固定端口。它与无线调试（随机 TLS 端口）是两条独立通道，
+# 同一台手机常常同时存在，列表里会重复出现两条。
+LEGACY_WIFI_PORT = 5555
+
 
 class DeviceManager:
     """设备管理服务 — ADB 通信封装"""
@@ -64,6 +68,10 @@ class DeviceManager:
 
         return await asyncio.to_thread(_run)
 
+    async def run_adb(self, *args, timeout: int = 10) -> tuple[str, str, int]:
+        """公开的 adb 调用入口（供 mdns_reconnect 等辅助模块使用）"""
+        return await self._run_adb(*args, timeout=timeout)
+
     @staticmethod
     def _parse_devices_output(stdout: str) -> list[dict]:
         """解析 `adb devices -l` 输出为设备列表（纯函数，便于单元测试）"""
@@ -78,10 +86,16 @@ class DeviceManager:
             if match:
                 serial = match.group(1)
                 detail = match.group(2) or ""
-                # 过滤 ADB TLS 服务发现名称（如 adb-xxx._adb-tls-connect._tcp），
-                # 但保留已有 model/product/device 信息的已连接设备
+                # 过滤 mDNS 实例名形式的伪设备（如 adb-xxxx._adb-tls-connect._tcp）。
+                # 这类串是 adb「自动连接」时用服务名登记的，不是可寻址地址：
+                #   - 前端展示成一大串乱码名
+                #   - 后续 `adb -s <串>` 与任务脚本里的 u2.connect() 都不认
+                # 真正的连接由 mdns_reconnect 用 IP:端口 建立，因此这里一律剔除。
+                if "_adb-tls-connect._tcp" in serial or "_adb-tls-pairing._tcp" in serial:
+                    continue
+                # 其余以 adb- 开头且无型号信息的行也视为无效（历史兼容）
                 has_model = "model:" in detail or "product:" in detail or "device:" in detail
-                if ("_adb-tls-connect" in serial or serial.startswith("adb-")) and not has_model:
+                if serial.startswith("adb-") and not has_model:
                     continue
                 model_match = re.search(r'model:(\S+)', detail)
                 model = model_match.group(1) if model_match else "Unknown"
@@ -96,6 +110,35 @@ class DeviceManager:
                 })
         return devices
 
+    @staticmethod
+    def _drop_legacy_duplicates(devices: list[dict]) -> list[dict]:
+        """同一台手机同时有 TLS 端口和 legacy 5555 直连时，只保留 TLS 那条。
+
+        背景：`adb tcpip 5555` 会把 adbd 固定监听在 5555（不受「无线调试」开关控制），
+        与无线调试的随机 TLS 端口指向同一台设备，前端就会看到「两个设备」。
+        只有「同一个 IP 还有别的连接」时才丢弃 5555 —— 只走 5555 的设备（没有开无线调试）
+        仍然保留，不会把设备过滤没了。
+        """
+        legacy = str(LEGACY_WIFI_PORT)
+        ips_with_other: set[str] = set()
+        for d in devices:
+            serial = d["serial"]
+            if ":" not in serial:
+                continue
+            ip, _, port = serial.rpartition(":")
+            if port != legacy:
+                ips_with_other.add(ip)
+
+        kept = []
+        for d in devices:
+            serial = d["serial"]
+            if ":" in serial:
+                ip, _, port = serial.rpartition(":")
+                if port == legacy and ip in ips_with_other:
+                    continue
+            kept.append(d)
+        return kept
+
     async def get_devices(self) -> list[dict]:
         """
         获取已连接的 ADB 设备列表（短 TTL 缓存，避免重复打 ADB）
@@ -109,7 +152,7 @@ class DeviceManager:
                 return [dict(d) for d in cached]
 
         stdout, _, _ = await self._run_adb("devices", "-l")
-        devices = self._parse_devices_output(stdout)
+        devices = self._drop_legacy_duplicates(self._parse_devices_output(stdout))
         # 缓存保存副本，避免调用方修改返回列表污染缓存
         self._devices_cache = (now, [dict(d) for d in devices])
         return devices

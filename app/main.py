@@ -21,6 +21,7 @@ from app.core.logging_config import setup_logging
 from app.core.runtime import app_version
 from app.services import git_ops
 from app.services.auto_task_runner import auto_task_watcher
+from app.services.mdns_reconnect import mdns_reconnector
 from app.services.queue_control import screencast_fps
 from app.services.repo_manager import RepoManager
 from app.services.screen_capture import screen_capture
@@ -271,9 +272,15 @@ async def lifespan(app: FastAPI):
     # 启动后台设备监视：设备上线自动触发任务，不依赖前端轮询/网页打开
     await auto_task_watcher.start()
 
+    # 启动 mDNS 补连：adb 自带 mDNS 自动连接在换网/无线调试重开后经常不触发
+    # （能发现服务但 adb devices 为空），这里周期性补一次 adb connect，并且用
+    # IP:端口 作为设备 ID（而非 adb-xxx._adb-tls-connect._tcp 这类伪设备名）。
+    await mdns_reconnector.start()
+
     yield
 
     # 关闭时: 停止后台监视 + 清理所有截图流
+    await mdns_reconnector.stop()
     await auto_task_watcher.stop()
     for serial in list(screen_capture.active_streams):
         await screen_capture.stop_stream(serial)
