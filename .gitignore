@@ -11,6 +11,8 @@ env/
 venv/
 # uv.lock 必须入库（新电脑一键可跑的版本锁定依据），此处不再忽略
 coin11_tb/
+# 运行时按需安装的脚本依赖（torch/easyocr 等，约 1.5 GB，不入库）
+py-deps/
 .test-tmp/
 .pytest_cache/
 .mypy_cache/
@@ -23,6 +25,8 @@ auto_task_settings.json
 # 运行时生成的版本配置（页面指定的仓库地址/分支，不入库）
 update_settings.json
 update_settings.json.tmp
+network_settings.json
+network_settings.json.tmp
 # 运行时任务队列状态（含本机路径，不入库）
 task_state.json
 # 本地工作区数据（记忆、截图等，不参与发布）
@@ -32,3 +36,5 @@ task_state.json
 
 # 静态演示站构建产物（demo/fonts 需要入库：Linux 无中文字体，见 demo/make_demo_font.py）
 demo/.site/
+# 任务运行时生成的启动器脚本（一般写入系统临时目录，落在仓库时应忽略）
+tb_*_coin11_launcher.py

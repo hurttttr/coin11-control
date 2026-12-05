@@ -1,0 +1,57 @@
+name: Warm Docker Layer Cache
+
+# 为什么需要这个 workflow：
+# GitHub Actions 的 cache 是按 ref 隔离的。docker-build.yml 只在「推 tag」时构建，
+# 而 refs/tags/v0.5.0 读不到 refs/tags/v0.4.3 的缓存 —— 每次打 tag 都是冷构建，
+# 所有层重新生成 → 层 digest 全变 → 用户端 docker pull 只能全量下载（~650MB 压缩包）。
+#
+# 这里在默认分支上跑一次「只导出 cache、不推送镜像」的构建：
+# 默认分支的 cache 对所有 ref 可读，于是 tag 构建能命中它，只重建真正变化的层
+# （应用代码 + 前端产物，几 MB 级别）。
+on:
+  workflow_dispatch:
+  push:
+    branches: [master]
+    paths:
+      - "Dockerfile"
+      - "requirements.txt"
+      - "requirements-coin11tb-docker.txt"
+      - "requirements-torch-cpu.txt"
+      - "docker-entrypoint.sh"
+      - "frontend/package.json"
+      - "frontend/package-lock.json"
+      - "frontend/.env*"
+      - ".github/workflows/docker-cache.yml"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: docker-cache
+  cancel-in-progress: true
+
+jobs:
+  warm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90          # 前端构建 + apt 依赖 + 脚本依赖预装（torch 等约 1.5 GB）
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      # 只构建 + 写 cache，不登录 registry、不推送（不会在 ghcr 上产生任何 tag）
+      - name: Build for cache only
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          # 与 docker-build.yml 保持一致的 build-arg，否则两条流水线产出的层
+          # 不匹配，tag 构建命中不了这里的 cache，等于白跑。
+          build-args: |
+            PYPI_INDEX_URL=https://pypi.org/simple
+          cache-from: type=gha,scope=coin11
+          cache-to: type=gha,mode=max,scope=coin11

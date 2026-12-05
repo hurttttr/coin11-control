@@ -36,10 +36,14 @@ docker-compose.yml
 
 # 运行时状态文件（不入镜像；容器内统一放 /app/data 卷）
 coin11_tb/
+# 本地已按需下载的脚本依赖（约 1.5 GB，绝不能被 COPY . ./ 带进镜像）
+py-deps/
 task_state.json
 auto_task_settings.json
 update_settings.json
 update_settings.json.tmp
+network_settings.json
+network_settings.json.tmp
 
 # 本地工作区数据（记忆、截图等，不入镜像）
 .workbuddy/
@@ -47,3 +51,20 @@ update_settings.json.tmp
 .pytest_cache/
 .mypy_cache/
 frontend-dist/
+
+# 仓库自带的开发 / 演示 / 文档资源：运行时零引用，不该被 COPY . ./ 带进镜像。
+# （pytest-of-* 是本机跑测试留下的 tmp 目录，名字带主机用户名，属典型的"垃圾进镜像"）
+tests/
+demo/
+docs/
+pytest-of-*
+.ruff_cache/
+
+# 任务运行时生成的启动器脚本：正常落在系统临时目录，但少数环境（TMP 被指到工作区）
+# 会把它留在仓库根目录。里面带宿主机绝对路径与设备信息，绝不能进镜像。
+tb_*_coin11_launcher.py
+
+# 宿主机侧的部署 / 开发文件（容器里用不到）
+docker-compose.windows.yml
+scripts/
+requirements-dev.txt

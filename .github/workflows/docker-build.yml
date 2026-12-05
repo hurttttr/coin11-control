@@ -37,7 +37,7 @@ jobs:
 
   docker:
     runs-on: ubuntu-latest
-    timeout-minutes: 60          # 含 torch/easyocr 安装，构建较慢
+    timeout-minutes: 90          # 前端构建 + apt 依赖 + 预装脚本依赖（torch 等约 1.5 GB）
     needs: test                  # 测试不过不发布镜像
     permissions:
       contents: read
@@ -77,5 +77,12 @@ jobs:
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha
-          cache-to: type=gha,mode=max
+          # GitHub runner 在海外：镜像内 pip.conf 默认清华源（给境内用户），
+          # CI 这里显式走官方 PyPI，避免海外访问清华源反而拖慢构建。
+          build-args: |
+            PYPI_INDEX_URL=https://pypi.org/simple
+          # scope 必须与 docker-cache.yml 一致：那里的默认分支构建负责把较大的层
+          # （前端产物 / apt 依赖）写进 cache，tag 构建才能命中复用，
+          # 否则每次打 tag 都是冷构建，用户端得全量重下。
+          cache-from: type=gha,scope=coin11
+          cache-to: type=gha,mode=max,scope=coin11

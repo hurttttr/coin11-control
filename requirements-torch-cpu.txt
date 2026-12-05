@@ -1,0 +1,13 @@
+# torch / torchvision 的 CPU 构建（容器内没有 GPU，CUDA 版本只会白占 ~2 GB）
+#
+# 被两处共同使用，改版本时只改这里：
+#   1. Dockerfile 的 WITH_SCRIPT_DEPS=1 分支（构建期预装依赖的镜像）
+#   2. app/services/runtime_deps.py 的按需安装（默认路径）
+#
+# 安装时必须带 CPU 专用源，PyPI 上的 linux torch 默认是 CUDA 构建：
+#   --index-url https://download.pytorch.org/whl/cpu        （构建期，隔离安装）
+#   --extra-index-url https://download.pytorch.org/whl/cpu  （运行时，与常规依赖一起解析）
+#
+# 版本与 pyproject.toml [dependency-groups].coin11tb 的 torch 钉版保持一致。
+torch==2.14.1
+torchvision==0.29.1

@@ -32,7 +32,11 @@ coin11tb = [
     "uiautomator2==3.5.2",
     "uiautodev==0.14.0",
     "pytesseract==0.3.13",
-    "opencv-python==4.13.0.92",
+    # 必须用 headless 构建：容器内无 GUI，headless 去掉 highgui/libGL 依赖。
+    # 之前同时钉了 opencv-python +（由 ddddocr/easyocr 传入的）opencv-python-headless，
+    # 两份 .libs 都留在 site-packages（白白多占 ~200MB），且 cv2 实际被谁覆盖取决于
+    # 安装顺序 —— 不可预测。统一钉同一个 headless 版本，二者合一。
+    "opencv-python-headless==4.13.0.92",
     "ddddocr==1.5.6",
     "easyocr==1.7.2",
     # utils.py 顶层 import torch（easyocr 也会传递带入）；显式声明以钉 CPU 构建。

@@ -272,3 +272,59 @@ async def test_enqueue_rejects_unknown_script(engine):
         await engine.enqueue(DEV, "not_on_disk.py")
     # 队列保持为空
     assert await engine.get_queue(DEV) == []
+
+
+async def test_deps_unavailable_fails_task_and_continues(engine, monkeypatch):
+    """脚本依赖不可用 → 该任务标记失败（日志给出原因），队列继续跑下一个任务。
+
+    镜像默认不预装 torch/easyocr（约 1.5 GB），依赖在任务启动前按需下载；
+    下载失败必须让任务明确失败，而不是让子进程抛 ImportError 让人摸不着头脑，
+    也不能因此把整条队列卡死。
+    """
+    from app.services import runtime_deps as deps_mod
+
+    async def fake_ensure(log=None, force=False):
+        if log is not None:
+            await log("[依赖] 模拟安装失败")
+        deps_mod.runtime_deps._message = "模拟：依赖安装失败"
+        return False
+
+    monkeypatch.setattr(deps_mod.runtime_deps, "ensure", fake_ensure)
+
+    DEV = "test-device-deps"
+    t1 = await engine.enqueue(DEV, "quick.py")
+    await engine.start_queue(DEV)
+
+    await _wait_until(lambda: t1.status == "failed", timeout=10.0)
+    log_text = "\n".join(t1.log_lines)
+    assert "[依赖] 模拟安装失败" in log_text
+    assert "脚本依赖不可用" in log_text
+    assert t1.last_summary == "依赖不可用"
+    # 从未真正启动子进程
+    assert t1._process is None
+
+
+async def test_stop_queue_while_deps_installing_marks_failed(engine, monkeypatch):
+    """停止队列恰逢依赖下载中：任务必须落在 failed，不能永远停在 running。
+
+    依赖安装可能持续十几分钟，用户此时点「停止队列」很常见；安装等待被取消后
+    如果跳过 CancelledError 分支，任务状态会永久停在 running（队列也无法再启动）。
+    """
+    from app.services import runtime_deps as deps_mod
+
+    async def slow_ensure(log=None, force=False):
+        await asyncio.sleep(30)  # 模拟正在下载
+        return True
+
+    monkeypatch.setattr(deps_mod.runtime_deps, "ensure", slow_ensure)
+
+    DEV = "test-device-deps-cancel"
+    t1 = await engine.enqueue(DEV, "quick.py")
+    await engine.start_queue(DEV)
+    await _wait_until(lambda: engine._current_task.get(DEV) is t1, timeout=10.0)
+
+    await engine.stop_queue(DEV)
+
+    assert t1.status == "failed", f"停止后任务应为 failed，实际 {t1.status}"
+    assert t1.last_summary == "手动取消"
+    assert engine._running.get(DEV) is None

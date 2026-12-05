@@ -6,7 +6,9 @@ import logging
 from fastapi import APIRouter
 from pydantic import BaseModel, Field
 
+from app.api.v1.deps import router as deps_router
 from app.api.v1.devices import router as devices_router
+from app.api.v1.network import router as network_router
 from app.api.v1.tasks import router as tasks_router
 from app.api.v1.update import router as update_router
 from app.schemas.device import BatchDeviceRequest, BatchTaskCreateRequest
@@ -23,6 +25,8 @@ router = APIRouter(prefix="/api")
 router.include_router(devices_router)
 router.include_router(tasks_router)
 router.include_router(update_router)
+router.include_router(deps_router)
+router.include_router(network_router)
 
 
 @router.get("/scripts")

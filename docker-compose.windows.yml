@@ -27,9 +27,17 @@ services:
       - ADB_SERVER_SOCKET=tcp:host.docker.internal:5037
       - ANDROID_ADB_SERVER_HOST=host.docker.internal
       - ANDROID_ADB_SERVER_PORT=5037
+      # 镜像默认已预装任务脚本依赖（torch/easyocr 等，约 1.5 GB）；下面的卷与目录
+      # 只对精简镜像 (--build-arg WITH_SCRIPT_DEPS=0) 或上游新增依赖时才有意义：
+      # 依赖会装进命名卷而不是 Windows bind mount——9p/虚拟化文件系统上装几万个小
+      # 文件极慢（可达半小时以上）。
+      - RUNTIME_DEPS_DIR=/app/py-deps
+      # pip 源走镜像内 /etc/pip.conf（默认清华源）；内网源才需要覆盖，留空 = 用 pip.conf
+      # - RUNTIME_DEPS_PIP_INDEX_URL=
       # 其他可调项（任务限额 / 截图帧率 / WS token）见 README「配置说明」
     volumes:
       - ./coin11-data:/app/data
+      - deps-data:/app/py-deps
       # ⚠️ 需要修改：换成你的用户目录，与 Windows 共用同一套 adbkey
       # 只读挂载，启动日志里的 chown 警告可忽略
       - C:/Users/Administrator/.android:/home/app/.android:ro
@@ -40,3 +48,7 @@ services:
       timeout: 5s
       start_period: 20s
       retries: 3
+
+volumes:
+  # 脚本依赖卷（首次执行任务时下载，重建容器不重复下载）
+  deps-data:

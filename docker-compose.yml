@@ -18,6 +18,11 @@ services:
       # - HTTP_PROXY=http://192.168.31.3:7892
       # - HTTPS_PROXY=http://192.168.31.3:7892
       # - NO_PROXY=localhost,127.0.0.1,::1,192.168.31.0/24,172.16.0.0/12
+      # 镜像默认已预装任务脚本依赖（torch/easyocr 等），下面两项只对精简镜像
+      # (--build-arg WITH_SCRIPT_DEPS=0) 或上游新增依赖时才有意义：
+      # 按需下载到 /app/data/py-deps，pip 源走镜像内 /etc/pip.conf（默认清华源）。
+      # 内网源才需要覆盖；留空 = 用 pip.conf
+      # - RUNTIME_DEPS_PIP_INDEX_URL=
       # 其他可调项（任务限额 / 截图帧率 / WS token）见 README「配置说明」
     volumes:
       - ./coin11-data:/app/data
