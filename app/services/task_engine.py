@@ -19,6 +19,7 @@ from datetime import datetime
 
 from app.core.config import get_settings
 from app.services.device_selector_patch import cleanup_launcher, create_launcher_script
+from app.services.runtime_deps import runtime_deps
 
 logger = logging.getLogger(__name__)
 
@@ -448,6 +449,9 @@ class TaskEngine:
                 stdin=subprocess.DEVNULL,
                 env={
                     **os.environ,
+                    # 按需安装的脚本依赖（torch/easyocr/opencv...）通过 PYTHONPATH 注入，
+                    # 不写进镜像自带 site-packages；镜像已内置依赖时这里是空 dict。
+                    **runtime_deps.env(),
                     "PYTHONUNBUFFERED": "1",
                     "COIN11_TB_DEVICE_SERIAL": device_id,
                 },
@@ -559,6 +563,18 @@ class TaskEngine:
             # 复制队列（取快照），防止并发修改导致迭代异常
             queue = list(self._queues.get(device_id, []))
             logger.info("队列执行开始: device=%r, 任务数=%d", device_id, len(queue))
+
+            async def _deps_log(text: str) -> None:
+                """把依赖安装进度写进当前任务日志（同时推送到 WebSocket）。"""
+                current = self._current_task.get(device_id)
+                if current is not None:
+                    current.log_lines.append(text)
+                    if log_callback:
+                        try:
+                            await log_callback(device_id, current.id, text)
+                        except Exception:
+                            pass
+
             try:
                 for task in queue:
                     if task.status not in ("pending", "failed"):
@@ -596,6 +612,19 @@ class TaskEngine:
                         continue
 
                     try:
+                        # 确保脚本依赖就绪：镜像不预装 torch/easyocr 等重型依赖，
+                        # 首次执行任务时按需求文件下载到持久卷（进度写入任务日志）。
+                        # 镜像已内置依赖（WITH_SCRIPT_DEPS=1）或本地 uv 环境走探测即通过。
+                        # 放在 try 内：停止队列时取消安装等待也要走下面的 CancelledError
+                        # 分支，否则任务会永远停在 running。
+                        if not await runtime_deps.ensure(log=_deps_log):
+                            task.log_lines.append(
+                                f"[错误] 脚本依赖不可用: {runtime_deps.message}"
+                            )
+                            task.last_summary = "依赖不可用"
+                            self._mark_task_finished(task, "failed", status_callback, device_id)
+                            continue
+
                         # 在每个任务启动前快照超时配置，避免任务间串读共享状态
                         result = await self._execute_task(
                             device_id,
