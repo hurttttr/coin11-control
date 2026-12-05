@@ -4,6 +4,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import DeviceGrid from '@/components/device/DeviceGrid.vue'
 import SettingsView from '@/views/SettingsView.vue'
+import { mockApi } from '../helpers/mockApi'
 
 function jsonResponse(body: unknown, status = 200) {
   return {
@@ -148,6 +149,8 @@ describe('ADB 配对弹窗焦点陷阱（复用 useDialog）', () => {
 })
 
 describe('SettingsView 脚本勾选项键盘可操作', () => {
+  let api: ReturnType<typeof mockApi>
+
   beforeEach(() => {
     setActivePinia(createPinia())
   })
@@ -158,15 +161,18 @@ describe('SettingsView 脚本勾选项键盘可操作', () => {
   })
 
   async function mountView(scriptNames: string[], selected: string[] = []) {
-    globalThis.fetch = vi
-      .fn()
-      .mockResolvedValueOnce(
-        jsonResponse(scriptNames.map((name) => ({ name, path: '/s/' + name, description: name + ' 描述' }))),
-      )
-      .mockResolvedValue(jsonResponse({ auto_tasks: selected })) as unknown as typeof fetch
+    api = mockApi({
+      'GET /api/scripts': scriptNames.map((name) => ({
+        name,
+        path: '/s/' + name,
+        description: name + ' 描述',
+      })),
+      'GET /api/settings/auto-tasks': { auto_tasks: selected },
+      'PUT /api/settings/auto-tasks': null,
+    })
 
     const wrapper = mount(SettingsView, { attachTo: document.body })
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < 5; i++) {
       await new Promise((r) => setTimeout(r, 0))
       await nextTick()
     }
@@ -213,7 +219,7 @@ describe('SettingsView 脚本勾选项键盘可操作', () => {
     expect(group.attributes('role')).toBe('group')
     const labelId = group.attributes('aria-labelledby')
     expect(labelId).toBeTruthy()
-    expect(wrapper.find('#' + labelId).text()).toContain('设备连接自动运行任务')
+    expect(wrapper.find('#' + labelId).text()).toContain('设备连接后自动运行')
     wrapper.unmount()
   })
 
@@ -222,16 +228,15 @@ describe('SettingsView 脚本勾选项键盘可操作', () => {
     await wrapper.findAll('.script-checkbox')[1].trigger('change')
     await nextTick()
 
-    const fetchMock = globalThis.fetch as unknown as ReturnType<typeof vi.fn>
     await wrapper.find('.btn-save').trigger('click')
     for (let i = 0; i < 3; i++) {
       await new Promise((r) => setTimeout(r, 0))
       await nextTick()
     }
 
-    const lastCall = fetchMock.mock.calls[fetchMock.mock.calls.length - 1]
-    expect(lastCall[0]).toBe('/api/settings/auto-tasks')
-    expect(JSON.parse((lastCall[1] as RequestInit).body as string)).toEqual({ auto_tasks: ['b.sh'] })
+    const puts = api.calls.filter((c) => c.method === 'PUT' && c.url === '/api/settings/auto-tasks')
+    expect(puts).toHaveLength(1)
+    expect(puts[0].body).toEqual({ auto_tasks: ['b.sh'] })
     wrapper.unmount()
   })
 })

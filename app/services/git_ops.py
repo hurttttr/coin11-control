@@ -12,6 +12,8 @@ import logging
 import os
 import subprocess
 
+from app.services.network_settings import network_settings
+
 logger = logging.getLogger(__name__)
 
 # 分支探测失败时的回退分支（历史代码硬编码 "main"，此处保留为默认值）
@@ -19,7 +21,7 @@ DEFAULT_BRANCH = "main"
 
 
 async def run_git(
-    repo_path: str, *args: str, timeout: int = 30
+    repo_path: str, *args: str, timeout: int = 30, env: dict[str, str] | None = None
 ) -> tuple[str, str, int]:
     """执行 git 命令，返回 (stdout, stderr, returncode)。
 
@@ -36,6 +38,10 @@ async def run_git(
       执行，不依赖可执行位，忽略文件模式是安全的。
     - `core.quotepath=false`：更新日志里直接显示中文文件名，而不是
       "2026\\346\\267..." 这样的八进制转义。
+
+    子进程环境默认叠加"网络设置"里的代理变量（HTTP_PROXY / HTTPS_PROXY /
+    NO_PROXY）：git 底层的 libcurl 认小写键，所以 network_settings.proxy_env()
+    同时给了大小写两份。调用方传 env 时以传入值为准（覆盖代理）。
     """
     cmd = [
         "git",
@@ -45,6 +51,7 @@ async def run_git(
         "core.quotepath=false",
         *args,
     ]
+    run_env = env if env is not None else {**os.environ, **network_settings.proxy_env()}
 
     def _run():
         try:
@@ -53,6 +60,7 @@ async def run_git(
                 cwd=repo_path,
                 capture_output=True,
                 timeout=timeout,
+                env=run_env,
             )
             return (
                 result.stdout.decode("utf-8", errors="replace").strip(),
@@ -167,9 +175,14 @@ async def pull(
 
 
 async def clone(repo_url: str, repo_path: str, timeout: int = 300) -> tuple[str, str, int]:
-    """git clone <url> <path>（在父目录执行，目标目录可以尚不存在）"""
+    """git clone <url> <path>（在父目录执行，目标目录可以尚不存在）
+
+    仓库地址会按"GitHub 加速"设置改写成镜像前缀形式（幂等）：clone 后 origin
+    就是镜像地址，后续 fetch/pull 也自动走加速，无需每次额外处理。
+    """
     parent = os.path.dirname(os.path.abspath(repo_path)) or "."
-    return await run_git(parent, "clone", "--progress", repo_url, repo_path, timeout=timeout)
+    url = network_settings.rewrite_github(repo_url)
+    return await run_git(parent, "clone", "--progress", url, repo_path, timeout=timeout)
 
 
 async def get_remote_url(repo_path: str, remote: str = "origin") -> str:
@@ -181,7 +194,12 @@ async def get_remote_url(repo_path: str, remote: str = "origin") -> str:
 async def set_remote_url(
     repo_path: str, url: str, remote: str = "origin"
 ) -> tuple[str, str, int]:
-    """改写远端地址（只改仓库配置，不触发网络请求）"""
+    """改写远端地址（只改仓库配置，不触发网络请求）
+
+    与 clone 一致：github.com 地址会按 GitHub 加速设置改写，保证 origin
+    始终等于"当前设置下的生效地址"（开关加速后 pull 立即走镜像）。
+    """
+    url = network_settings.rewrite_github(url)
     return await run_git(repo_path, "remote", "set-url", remote, url, timeout=15)
 
 

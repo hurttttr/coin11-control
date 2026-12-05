@@ -109,11 +109,113 @@ export interface UpdateJobStartResponse {
   job: UpdateJob
 }
 
+/** GET /api/update/project —— 平台镜像版本检查 */
+export interface ProjectUpdateInfo {
+  image: string
+  /** 当前运行的版本（app_version） */
+  current_version: string
+  /** 镜像仓库里最新的 x.y.z 标签；没查到时为空串 */
+  latest_version: string
+  has_update: boolean
+  checked_at: string | null
+  deployment: string
+  /** GitHub Release 正文（本项目未发 release 时为空） */
+  notes: string
+  /** 检查失败原因（离线 / 私有镜像 / 无标签），非空时 has_update 一定为 false */
+  warning: string
+  disabled?: boolean
+}
+
 export interface UpdateSettingsSaveResponse {
   settings: UpdateSettingsInfo
   previous_repo_url: string
   effective_repo_url: string
   applied: string[]
+}
+
+/** ---------- 网络与加速设置（GET/PUT /api/network） ---------- */
+
+export interface ProxySettings {
+  enabled: boolean
+  /** HTTP 代理，如 http://192.168.1.2:7890 */
+  http_proxy: string
+  /** HTTPS 代理；留空则复用 HTTP 代理 */
+  https_proxy: string
+  /** 不走代理的地址（逗号分隔） */
+  no_proxy: string
+}
+
+export interface GithubAccelSettings {
+  enabled: boolean
+  /** 前缀式镜像，如 https://ghfast.top/ */
+  mirror: string
+}
+
+export interface PipAccelSettings {
+  enabled: boolean
+  /** 留空 = 跟随镜像内 /etc/pip.conf（默认清华源） */
+  index_url: string
+}
+
+export interface NetworkSettings {
+  proxy: ProxySettings
+  github: GithubAccelSettings
+  pip: PipAccelSettings
+}
+
+export interface NetworkEffective {
+  proxy_enabled: boolean
+  proxy_env: string[]
+  pip_index_url: string
+  pip_accelerated: boolean
+  github_mirror: string
+  defaults: {
+    github_mirror: string
+    pip_index_url: string
+    no_proxy: string
+  }
+}
+
+export interface NetworkRepoInfo {
+  /** 页面配置的仓库地址（不含镜像前缀） */
+  repo_url: string
+  /** 应用镜像前缀后的地址 */
+  effective_repo_url: string
+  /** origin 实际地址 */
+  origin_url: string
+}
+
+export interface NetworkSettingsInfo {
+  settings: NetworkSettings
+  effective: NetworkEffective
+  repo: NetworkRepoInfo
+  /** 保存后实际做的变更（例如改写了 origin） */
+  applied?: string[]
+}
+
+export interface NetworkTestResult {
+  ok: boolean
+  target: 'github' | 'pip' | string
+  url: string
+  elapsed_ms: number
+  detail: string
+}
+
+/** GET /api/deps（任务脚本运行时依赖状态） */
+export interface DepsStatus {
+  profile: string
+  status: 'unknown' | 'disabled' | 'ready' | 'installing' | 'error' | string
+  message: string
+  auto_install: boolean
+  python: string
+  deps_root: string
+  target_dir: string
+  requirements: string[]
+  missing: string[]
+  installing: boolean
+  started_at: string | null
+  finished_at: string | null
+  log: string[]
 }
 
 export interface ScriptInfo {

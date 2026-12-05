@@ -46,21 +46,6 @@ const remoteShort = computed(
   () => (updateInfo.value.latest_commit || status.value?.remote_commit || '').slice(0, 8) || '—',
 )
 
-const deploymentLabel = computed(() =>
-  status.value?.deployment === 'docker' ? 'Docker 容器' : '源码运行',
-)
-const repoStateLabel = computed(() => {
-  switch (status.value?.repo_status) {
-    case 'ready':
-      return '就绪'
-    case 'cloning':
-      return '初始化中'
-    case 'error':
-      return '异常'
-    default:
-      return '未知'
-  }
-})
 const repoUrlSourceLabel = computed(() =>
   status.value?.repo_url_source === 'settings' ? '页面配置' : '环境变量默认',
 )
@@ -160,8 +145,10 @@ async function handleReclone(): Promise<void> {
   <div class="update-page">
     <div class="page-header">
       <div>
-        <h1 class="page-title">版本管理</h1>
-        <p class="page-subtitle">任务脚本仓库（coin11-tb）的更新、进度与来源配置</p>
+        <h1 class="page-title">脚本仓库</h1>
+        <p class="page-subtitle">
+          任务脚本（coin11-tb）的来源、版本与更新。代理 / GitHub 加速在「设置」页配置。
+        </p>
       </div>
       <button class="btn-refresh" type="button" :disabled="checking || pulling" @click="refreshAll">
         <span v-if="checking" class="spinner" aria-hidden="true" />
@@ -181,47 +168,8 @@ async function handleReclone(): Promise<void> {
       <section class="card pane">
         <div class="pane-header">
           <div>
-            <h2 class="pane-title">运行环境</h2>
-            <p class="pane-desc">平台版本与部署形态</p>
-          </div>
-        </div>
-        <dl class="kv-list">
-          <div class="kv-row">
-            <dt>平台版本</dt>
-            <dd>v{{ status?.app_version || '—' }}</dd>
-          </div>
-          <div class="kv-row">
-            <dt>部署方式</dt>
-            <dd>{{ deploymentLabel }}</dd>
-          </div>
-          <div class="kv-row">
-            <dt>仓库状态</dt>
-            <dd>
-              <span :class="['state-dot', status?.repo_status || 'unknown']" />
-              {{ repoStateLabel }}
-            </dd>
-          </div>
-          <div class="kv-row">
-            <dt>仓库路径</dt>
-            <dd class="mono ellipsis" :title="status?.repo_path">{{ status?.repo_path || '—' }}</dd>
-          </div>
-        </dl>
-
-        <div v-if="status?.deployment === 'docker'" class="docker-tip">
-          <span class="tip-title">Docker 部署提示</span>
-          <p>
-            本页可在容器内更新<strong>任务脚本仓库</strong>；平台本体（后端/前端镜像）不会自更新，
-            升级请执行：
-          </p>
-          <code>docker compose pull &amp;&amp; docker compose up -d</code>
-        </div>
-      </section>
-
-      <section class="card pane">
-        <div class="pane-header">
-          <div>
             <h2 class="pane-title">当前版本</h2>
-            <p class="pane-desc">本地与远端提交对比</p>
+            <p class="pane-desc">本地与远端提交对比、跟踪分支与实际生效地址</p>
           </div>
           <span :class="versionBadgeClass">
             {{ versionBadge }}
@@ -242,8 +190,8 @@ async function handleReclone(): Promise<void> {
           </div>
           <div class="kv-row">
             <dt>生效地址</dt>
-            <dd class="mono ellipsis" :title="status?.repo_url || settings?.effective_repo_url">
-              {{ status?.repo_url || settings?.effective_repo_url || '—' }}
+            <dd class="mono ellipsis" :title="status?.origin_url || status?.repo_url || settings?.effective_repo_url">
+              {{ status?.origin_url || status?.repo_url || settings?.effective_repo_url || '—' }}
             </dd>
           </div>
           <div class="kv-row">
@@ -258,72 +206,71 @@ async function handleReclone(): Promise<void> {
           </span>
         </p>
       </section>
-    </div>
 
-    <!-- ── GitHub 仓库配置 ── -->
-    <section class="card pane">
-      <div class="pane-header">
-        <div>
-          <h2 class="pane-title">GitHub 仓库</h2>
-          <p class="pane-desc">
-            指定任务脚本仓库地址与跟踪分支；留空则回退到 .env 的
-            <code>COIN11_TB_REPO_URL</code> / 自动探测分支。
-          </p>
+      <!-- ── 仓库来源 ── -->
+      <section class="card pane">
+        <div class="pane-header">
+          <div>
+            <h2 class="pane-title">仓库来源</h2>
+            <p class="pane-desc">
+              留空则回退到 .env 的 <code>COIN11_TB_REPO_URL</code> / 自动探测分支
+            </p>
+          </div>
+          <span class="badge">{{ repoUrlSourceLabel }}</span>
         </div>
-        <span class="badge">{{ repoUrlSourceLabel }}</span>
-      </div>
 
-      <div class="form-grid">
-        <label class="field" for="repo-url">
-          <span class="field-label">仓库地址</span>
-          <input
-            id="repo-url"
-            v-model="repoUrlInput"
-            class="text-input"
-            type="text"
-            spellcheck="false"
-            autocomplete="off"
-            placeholder="https://github.com/czl0325/coin11-tb.git"
-          />
-          <span class="field-hint">支持 https://、ssh:// 或 git@host:path 形式</span>
-        </label>
+        <div class="form-grid">
+          <label class="field" for="repo-url">
+            <span class="field-label">仓库地址</span>
+            <input
+              id="repo-url"
+              v-model="repoUrlInput"
+              class="text-input"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="https://github.com/czl0325/coin11-tb.git"
+            />
+            <span class="field-hint">支持 https://、ssh:// 或 git@host:path 形式</span>
+          </label>
 
-        <label class="field" for="repo-branch">
-          <span class="field-label">跟踪分支</span>
-          <input
-            id="repo-branch"
-            v-model="branchInput"
-            class="text-input"
-            type="text"
-            spellcheck="false"
-            autocomplete="off"
-            placeholder="留空自动探测（main / master）"
-          />
-          <span class="field-hint">切换分支后请再执行一次「检查更新」</span>
-        </label>
-      </div>
+          <label class="field" for="repo-branch">
+            <span class="field-label">跟踪分支</span>
+            <input
+              id="repo-branch"
+              v-model="branchInput"
+              class="text-input"
+              type="text"
+              spellcheck="false"
+              autocomplete="off"
+              placeholder="留空自动探测（main / master）"
+            />
+            <span class="field-hint">切换分支后请再执行一次「检查更新」</span>
+          </label>
+        </div>
 
-      <div class="form-actions">
-        <button
-          class="btn-primary"
-          type="button"
-          :disabled="savingSettings || !settingsDirty"
-          @click="handleSave"
-        >
-          {{ savingSettings ? '保存中...' : '保存并应用' }}
-        </button>
-        <button
-          class="btn-ghost"
-          type="button"
-          :disabled="savingSettings || (settings?.repo_url ?? '') === ''"
-          @click="handleResetDefault"
-        >
-          恢复默认地址
-        </button>
-        <span v-if="saveNotice" class="ok-text" role="status">✓ 已保存并应用</span>
-        <span v-if="settingsError" class="inline-error" role="alert">{{ settingsError }}</span>
-      </div>
-    </section>
+        <div class="form-actions">
+          <button
+            class="btn-primary"
+            type="button"
+            :disabled="savingSettings || !settingsDirty"
+            @click="handleSave"
+          >
+            {{ savingSettings ? '保存中...' : '保存并应用' }}
+          </button>
+          <button
+            class="btn-ghost"
+            type="button"
+            :disabled="savingSettings || (settings?.repo_url ?? '') === ''"
+            @click="handleResetDefault"
+          >
+            恢复默认地址
+          </button>
+          <span v-if="saveNotice" class="ok-text" role="status">✓ 已保存并应用</span>
+          <span v-if="settingsError" class="inline-error" role="alert">{{ settingsError }}</span>
+        </div>
+      </section>
+    </div>
 
     <!-- ── 更新与进度 ── -->
     <section class="card pane">
@@ -529,28 +476,6 @@ async function handleReclone(): Promise<void> {
   max-width: 100%;
 }
 
-.state-dot {
-  display: inline-block;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  margin-right: 6px;
-  background: var(--text-muted);
-}
-
-.state-dot.ready {
-  background: var(--success);
-  box-shadow: 0 0 8px rgba(16, 185, 129, 0.6);
-}
-
-.state-dot.cloning {
-  background: var(--info);
-}
-
-.state-dot.error {
-  background: var(--error);
-}
-
 .badge {
   display: inline-flex;
   align-items: center;
@@ -575,28 +500,6 @@ async function handleReclone(): Promise<void> {
   color: var(--warning);
 }
 
-.docker-tip {
-  border: 1px dashed rgba(59, 130, 246, 0.35);
-  border-radius: 10px;
-  padding: 12px 14px;
-  background: rgba(59, 130, 246, 0.06);
-  font-size: 12px;
-  color: var(--text-secondary);
-  line-height: 1.7;
-}
-
-.tip-title {
-  display: block;
-  color: var(--info);
-  font-weight: 600;
-  margin-bottom: 4px;
-}
-
-.docker-tip p {
-  margin: 0 0 8px;
-}
-
-.docker-tip code,
 .confirm-text code {
   display: inline-block;
   padding: 2px 8px;

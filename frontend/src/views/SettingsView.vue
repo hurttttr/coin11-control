@@ -1,9 +1,19 @@
 <script setup lang="ts">
-import { ref, onMounted, useId } from 'vue'
-import { useTaskStore } from '@/stores/tasks'
+import { computed, onMounted, ref, useId } from 'vue'
 import { storeToRefs } from 'pinia'
+import { useTaskStore } from '@/stores/tasks'
+import { useUpdateStore } from '@/stores/update'
 import { apiFetch, errMessage } from '@/utils/api'
 import ErrorBanner from '@/components/common/ErrorBanner.vue'
+import NetworkSettingsPane from '@/components/settings/NetworkSettingsPane.vue'
+
+/*
+ * 设置页 = 三块互不相干的全局配置：
+ *   1. 网络与加速（代理 / GitHub 加速 / pip 加速）—— 独立组件，改动最频繁
+ *   2. 自动任务（设备连上就自动跑哪些脚本）
+ *   3. 系统信息（版本 / 部署形态 / 仓库路径）—— 纯只读，从「脚本仓库」页挪来，
+ *      那里讲的是仓库版本，放平台自身信息反而冲淡主题
+ */
 
 /** 自动任务设置接口返回体 */
 interface AutoTasksSettings {
@@ -11,7 +21,9 @@ interface AutoTasksSettings {
 }
 
 const taskStore = useTaskStore()
+const updateStore = useUpdateStore()
 const { scripts, error: taskError } = storeToRefs(taskStore)
+const { status: repoStatus, projectInfo, projectChecking, projectHasUpdate } = storeToRefs(updateStore)
 
 // 勾选列表的 role="group" 需要一个稳定且唯一的 aria-labelledby 目标
 const groupLabelId = useId()
@@ -23,6 +35,22 @@ const saveResult = ref<'success' | 'error' | null>(null)
 // 加载 / 保存失败的具体原因（后端 detail），供 ErrorBanner 与页脚提示展示
 const loadError = ref<string | null>(null)
 const saveError = ref<string | null>(null)
+
+const deploymentLabel = computed(() =>
+  repoStatus.value?.deployment === 'docker' ? 'Docker 容器' : '源码运行',
+)
+const repoStateLabel = computed(() => {
+  switch (repoStatus.value?.repo_status) {
+    case 'ready':
+      return '就绪'
+    case 'cloning':
+      return '初始化中'
+    case 'error':
+      return '异常'
+    default:
+      return '未知'
+  }
+})
 
 async function loadAutoTasks(): Promise<void> {
   loading.value = true
@@ -41,6 +69,9 @@ async function loadAutoTasks(): Promise<void> {
 
 onMounted(() => {
   loadAutoTasks()
+  void updateStore.loadStatus()
+  // 系统信息里要显示"镜像有没有新版"，顺带拉一次（后端有 TTL 缓存，不会每次都打 registry）
+  void updateStore.checkProject()
 })
 
 function toggleScript(name: string): void {
@@ -78,7 +109,7 @@ async function handleSave(): Promise<void> {
     <div class="page-header">
       <div>
         <h1 class="page-title">设置</h1>
-        <p class="page-subtitle">全局配置</p>
+        <p class="page-subtitle">网络代理、下载加速与自动化行为</p>
       </div>
     </div>
 
@@ -91,10 +122,14 @@ async function handleSave(): Promise<void> {
       @retry="loadAutoTasks"
     />
 
-    <div class="settings-section card">
+    <!-- ── 1. 网络与加速 ── -->
+    <NetworkSettingsPane />
+
+    <!-- ── 2. 自动任务 ── -->
+    <section class="card settings-section">
       <div class="section-header">
-        <h2 :id="groupLabelId" class="section-title">设备连接自动运行任务</h2>
-        <p class="section-desc">当设备连接成功后，自动将勾选的脚本入队并启动执行</p>
+        <h2 :id="groupLabelId" class="section-title">设备连接后自动运行</h2>
+        <p class="section-desc">设备上线后自动把勾选的脚本入队并开始执行（无需打开任务页）</p>
       </div>
 
       <div v-if="loading" class="loading-hint">加载中...</div>
@@ -138,7 +173,74 @@ async function handleSave(): Promise<void> {
           ❌ {{ saveError ?? '保存失败' }}
         </span>
       </div>
-    </div>
+    </section>
+
+    <!-- ── 3. 系统信息（只读） ── -->
+    <section class="card settings-section">
+      <div class="section-header with-tools">
+        <div>
+          <h2 class="section-title">系统信息</h2>
+          <p class="section-desc">平台本体（后端 / 前端镜像）不会自更新，升级需重新拉取镜像</p>
+        </div>
+        <div class="section-tools">
+          <span v-if="projectInfo?.checked_at" class="checked-at">
+            上次检查 {{ projectInfo.checked_at.replace('T', ' ').slice(0, 19) }}
+          </span>
+          <button
+            class="btn-ghost"
+            type="button"
+            :disabled="projectChecking"
+            @click="updateStore.checkProject({ force: true })"
+          >
+            {{ projectChecking ? '检查中…' : '检查镜像更新' }}
+          </button>
+        </div>
+      </div>
+
+      <dl class="kv-list">
+        <div class="kv-row">
+          <dt>平台版本</dt>
+          <dd>
+            v{{ repoStatus?.app_version || '—' }}
+            <span v-if="projectHasUpdate" class="badge-update">
+              有新版 v{{ projectInfo?.latest_version }}
+            </span>
+            <span v-else-if="projectInfo && !projectInfo.disabled && !projectInfo.warning" class="badge-ok">
+              已是最新
+            </span>
+          </dd>
+        </div>
+        <div class="kv-row">
+          <dt>部署方式</dt>
+          <dd>{{ deploymentLabel }}</dd>
+        </div>
+        <div class="kv-row">
+          <dt>仓库状态</dt>
+          <dd>
+            <span :class="['state-dot', repoStatus?.repo_status || 'unknown']" />
+            {{ repoStateLabel }}
+          </dd>
+        </div>
+        <div class="kv-row">
+          <dt>仓库路径</dt>
+          <dd class="mono ellipsis" :title="repoStatus?.repo_path">{{ repoStatus?.repo_path || '—' }}</dd>
+        </div>
+        <div v-if="projectInfo?.image" class="kv-row">
+          <dt>镜像地址</dt>
+          <dd class="mono ellipsis" :title="projectInfo.image">{{ projectInfo.image }}</dd>
+        </div>
+      </dl>
+
+      <!-- 检查失败 / 被关闭：说明原因，但不影响页面其它功能 -->
+      <div v-if="projectInfo?.warning" class="inline-warning" role="status">
+        {{ projectInfo.warning }}
+      </div>
+
+      <div v-if="repoStatus?.deployment === 'docker'" class="docker-tip">
+        <span class="tip-title">升级方式</span>
+        <p>在部署目录重新拉取镜像并重建容器即可；配置都持久化在 <code>/app/data</code> 卷内，不会丢。</p>
+      </div>
+    </section>
   </div>
 </template>
 
@@ -146,7 +248,7 @@ async function handleSave(): Promise<void> {
 .settings-page {
   display: flex;
   flex-direction: column;
-  gap: 24px;
+  gap: 20px;
 }
 
 .page-header {
@@ -170,11 +272,79 @@ async function handleSave(): Promise<void> {
 }
 
 .settings-section {
-  padding: 24px;
+  padding: 22px 24px;
 }
 
 .section-header {
-  margin-bottom: 16px;
+  margin-bottom: 14px;
+}
+
+/* 系统信息：标题与"检查更新"按钮同一行 */
+.section-header.with-tools {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.section-tools {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.checked-at {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+
+.btn-ghost {
+  padding: 6px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.btn-ghost:hover:not(:disabled) {
+  border-color: var(--border-accent);
+  color: var(--accent);
+}
+
+.btn-ghost:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-ghost:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.badge-update {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid rgba(139, 92, 246, 0.4);
+  background: rgba(139, 92, 246, 0.14);
+  color: #a78bfa;
+}
+
+.badge-ok {
+  margin-left: 8px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: var(--success-dim);
+  color: var(--success);
 }
 
 .section-title {
@@ -185,9 +355,10 @@ async function handleSave(): Promise<void> {
 }
 
 .section-desc {
-  font-size: 13px;
+  font-size: 12px;
   color: var(--text-muted);
   margin: 0;
+  line-height: 1.7;
 }
 
 .loading-hint,
@@ -302,6 +473,107 @@ async function handleSave(): Promise<void> {
   font-weight: 500;
 }
 
+.inline-warning {
+  margin-top: 12px;
+  font-size: 12px;
+  color: var(--warning);
+  background: var(--warning-dim);
+  border: 1px solid rgba(245, 158, 11, 0.25);
+  border-radius: 8px;
+  padding: 8px 12px;
+}
+
 .save-msg.success { color: var(--success); }
 .save-msg.error { color: var(--error); }
+
+/* ── 系统信息 ── */
+.kv-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.kv-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 13px;
+}
+
+.kv-row dt {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.kv-row dd {
+  color: var(--text-secondary);
+  text-align: right;
+  min-width: 0;
+}
+
+.mono {
+  font-family: 'JetBrains Mono', 'Fira Code', Consolas, monospace;
+}
+
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.state-dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  background: var(--text-muted);
+}
+
+.state-dot.ready {
+  background: var(--success);
+  box-shadow: 0 0 8px rgba(16, 185, 129, 0.6);
+}
+
+.state-dot.cloning {
+  background: var(--info);
+}
+
+.state-dot.error {
+  background: var(--error);
+}
+
+.docker-tip {
+  margin-top: 14px;
+  border: 1px dashed rgba(59, 130, 246, 0.35);
+  border-radius: 10px;
+  padding: 12px 14px;
+  background: rgba(59, 130, 246, 0.06);
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.7;
+}
+
+.tip-title {
+  display: block;
+  color: var(--info);
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+
+.docker-tip p {
+  margin: 0 0 6px;
+}
+
+.docker-tip code {
+  display: inline-block;
+  padding: 2px 8px;
+  border-radius: 5px;
+  background: rgba(0, 0, 0, 0.3);
+  color: var(--accent);
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 12px;
+}
 </style>

@@ -69,6 +69,53 @@
     QUEUES[k].forEach(function (t, i) { t.position = i })
   })
 
+  // ---- 网络与加速 / 脚本依赖（设置页用；演示里只改内存，不发真实请求）----
+  var NETWORK = {
+    settings: {
+      proxy: { enabled: false, http_proxy: '', https_proxy: '', no_proxy: 'localhost,127.0.0.1,::1,host.docker.internal' },
+      github: { enabled: false, mirror: 'https://ghfast.top/' },
+      pip: { enabled: true, index_url: '' }
+    }
+  }
+
+  function networkSnapshot() {
+    var s = NETWORK.settings
+    var defaults = {
+      github_mirror: 'https://ghfast.top/',
+      pip_index_url: 'https://pypi.tuna.tsinghua.edu.cn/simple',
+      no_proxy: 'localhost,127.0.0.1,::1,host.docker.internal'
+    }
+    return {
+      settings: s,
+      effective: {
+        proxy_enabled: !!s.proxy.enabled,
+        proxy_env: s.proxy.enabled ? ['HTTP_PROXY', 'HTTPS_PROXY', 'NO_PROXY'] : [],
+        pip_index_url: s.pip.enabled
+          ? (s.pip.index_url || defaults.pip_index_url)
+          : 'https://pypi.org/simple',
+        pip_accelerated: !!s.pip.enabled,
+        github_mirror: s.github.enabled ? s.github.mirror : '',
+        defaults: defaults
+      },
+      repo: {
+        repo_url: 'https://github.com/czl0325/coin11-tb.git',
+        effective_repo_url: s.github.enabled
+          ? s.github.mirror + 'https://github.com/czl0325/coin11-tb.git'
+          : 'https://github.com/czl0325/coin11-tb.git',
+        origin_url: 'https://github.com/czl0325/coin11-tb.git'
+      },
+      applied: []
+    }
+  }
+
+  var DEMO_DEPS = {
+    profile: 'coin11-tb', status: 'ready', message: '已内置（演示）',
+    auto_install: true, python: 'python3.12',
+    deps_root: '/app/data/py-deps', target_dir: '/app/data/py-deps/site-packages',
+    requirements: ['requirements-coin11tb-docker.txt'], missing: [],
+    installing: false, started_at: null, finished_at: null, log: []
+  }
+
   function allQueues() {
     return DEVICES.map(function (d) { return { device_id: d.serial, tasks: QUEUES[d.serial] || [] } })
   }
@@ -199,6 +246,28 @@
         : json({ success: true, auto_tasks: body.auto_tasks || [] }))
     }
 
+    // 网络与加速：演示里允许改，但只改内存状态、不发起真实请求
+    if (p === '/api/network') {
+      if (method === 'GET') return Promise.resolve(json(networkSnapshot()))
+      if (method === 'PUT') {
+        NETWORK.settings = body || NETWORK.settings
+        return Promise.resolve(json(networkSnapshot()))
+      }
+    }
+    if (p === '/api/network/test') {
+      var target = (body && body.target) || 'pip'
+      return Promise.resolve(json({
+        ok: true, target: target, url: networkSnapshot().effective.pip_index_url,
+        elapsed_ms: 42, detail: 'HTTP 200（静态演示，未真正联网）'
+      }))
+    }
+
+    // 脚本依赖：演示固定为「已内置」
+    if (p === '/api/deps') return Promise.resolve(json(DEMO_DEPS))
+    if (p === '/api/deps/install') {
+      return Promise.resolve(json({ started: false, reason: '演示环境依赖已内置，无需安装', status: DEMO_DEPS }))
+    }
+
     // 版本管理：永远「已是最新」
     if (p === '/api/update/status') {
       return Promise.resolve(json({
@@ -208,8 +277,8 @@
         default_repo_url: 'https://github.com/hurttttr/coin11-control',
         branch: 'master', branch_source: 'auto', repo_path: '/app', is_git_repo: true,
         current_commit: 'demo', remote_commit: 'demo', commits_behind: 0,
-        dirty: false, dirty_files: [], deployment: 'demo', app_version: 'v0.5.0',
-        repo_status: 'ok', repo_error: '', last_checked_at: new Date().toISOString()
+        dirty: false, dirty_files: [], deployment: 'source', app_version: '0.6.0',
+        repo_status: 'ready', repo_error: '', last_checked_at: new Date().toISOString()
       }))
     }
     if (p === '/api/update/settings') {
@@ -234,6 +303,15 @@
         repo_url: 'https://github.com/hurttttr/coin11-control', fetch_ok: true
       }))
     }
+    if (p === '/api/update/project') {
+      return Promise.resolve(json({
+        image: 'ghcr.io/hurttttr/coin11-control',
+        current_version: '0.6.0', latest_version: '0.6.0',
+        has_update: false, checked_at: new Date().toISOString(),
+        deployment: 'source', notes: '', warning: '', disabled: false
+      }))
+    }
+
     if (p.indexOf('/api/update/') === 0) {
       return Promise.resolve(json({ started: false, reason: '静态演示不执行更新' }))
     }

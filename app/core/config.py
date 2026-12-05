@@ -57,6 +57,43 @@ class Settings(BaseSettings):
     # <=0 表示关闭空闲检测。
     TASK_IDLE_TIMEOUT_SECONDS: float = 600.0
 
+    # ---- 本项目（平台镜像）版本监控 ----
+    # 页面顶部横幅会提示"平台镜像有新版本"，来源是镜像仓库的 tag 列表。
+    # 关掉后完全不发起检查（离线部署可设为 0）。
+    PROJECT_UPDATE_CHECK: bool = True
+    # 镜像地址（GHCR 的 registry API：/token + /tags/list）
+    PROJECT_UPDATE_IMAGE: str = "ghcr.io/hurttttr/coin11-control"
+    # 检查结果缓存时长（秒）。镜像发版不频繁，6 小时足够，也避免反复打 registry。
+    PROJECT_UPDATE_TTL_SECONDS: float = 21600.0
+    # 单次检查的网络超时（秒）；离线/内网环境靠它快速失败。
+    PROJECT_UPDATE_TIMEOUT_SECONDS: float = 8.0
+
+    # ---- 任务脚本运行时依赖（镜像瘦身：构建期不装，首次执行任务时按需下载）----
+    # 依赖安装目录。留空则跟随 coin11-tb 所在的数据目录（Docker 下即
+    # /app/data/py-deps，与 /app/data 同卷持久化）。
+    RUNTIME_DEPS_DIR: str = ""
+    # 是否允许"首次执行任务时自动下载脚本依赖"。
+    # Docker 镜像默认 1（镜像不含 torch/easyocr 等重型依赖）；
+    # 需要离线/内网部署时可设为 0，改用 WITH_SCRIPT_DEPS=1 构建自带依赖的镜像。
+    RUNTIME_DEPS_AUTO_INSTALL: bool = True
+    # 脚本依赖需求文件（相对项目根目录或绝对路径）。
+    # 由 pyproject.toml 的 coin11tb 依赖组经 uv export 生成，torch 除外。
+    RUNTIME_DEPS_REQUIREMENTS: str = "requirements-coin11tb-docker.txt"
+    # 额外需求文件（逗号分隔，相对项目根目录或绝对路径）。
+    # 例：coin11_tb/requirements.txt —— 让上游仓库新增的依赖也能自动装进来。
+    RUNTIME_DEPS_EXTRA_REQUIREMENTS: str = ""
+    # pip 主索引。留空 = 用 pip 自己的配置（Docker 镜像内置 /etc/pip.conf，
+    # 默认清华源）；只有需要内网源时才填，例如
+    # https://pypi.tuna.tsinghua.edu.cn/simple
+    RUNTIME_DEPS_PIP_INDEX_URL: str = ""
+    # torch 的 CPU 轮子专用源（PyPI 的 linux torch 默认是 CUDA 构建，会多占 ~2 GB）
+    RUNTIME_DEPS_TORCH_INDEX_URL: str = "https://download.pytorch.org/whl/cpu"
+    # pip 下载缓存目录（留空走容器内默认缓存，重建容器即失效）。
+    # 指向持久卷可让"镜像升级后重装依赖"复用已下载的 wheel。
+    RUNTIME_DEPS_PIP_CACHE_DIR: str = ""
+    # 单次安装超时（秒）；<=0 表示不限制
+    RUNTIME_DEPS_INSTALL_TIMEOUT_SECONDS: float = 1800.0
+
     # 截图流帧率（仅在前端有 WebSocket 观看者时采集）。
     # 任务执行中降频：screencap -p 单帧约 1.7MB / 1.5s，会与 uiautomator2
     # 的元素查询争抢同一台手机的 CPU 和同一条 WiFi ADB 链路，实测能把脚本

@@ -4,9 +4,17 @@ import { useUpdateStore } from '@/stores/update'
 
 const store = useUpdateStore()
 
-// 页面顶部横幅：只负责"提示 + 入口"，详细进度/日志在 /updates 版本管理页。
-// 关键修复：更新任务的返回值不再覆盖 updateInfo，任务进行中/结束后的横幅
-// 不会因为字段丢失而突然消失。
+/*
+ * 页面顶部横幅：只负责"提示 + 入口"，详细进度/日志在 /updates 脚本仓库页。
+ *
+ * 两类提示并存、互不替代：
+ *   1. 本项目（平台镜像）有新版本 —— 只能重新拉镜像重建容器，页面做不了；
+ *      这里只陈述"有新版本 + 当前/最新版本号"，升级步骤见 README（不在页面上给命令）。
+ *   2. 任务脚本仓库（coin11-tb）有新提交 —— 页面里可以一键拉取。
+ *
+ * 关键修复：更新任务的返回值不再覆盖 updateInfo，任务进行中/结束后的横幅
+ * 不会因为字段丢失而突然消失。
+ */
 type BannerMode = 'running' | 'success' | 'error' | 'update' | ''
 
 const bannerMode = computed<BannerMode>(() => {
@@ -16,6 +24,17 @@ const bannerMode = computed<BannerMode>(() => {
   if (store.job.status === 'success') return 'success'
   if (store.updateInfo.has_update) return 'update'
   return ''
+})
+
+const projectTitle = computed(() => '平台镜像有新版本')
+
+const projectDetail = computed(() => {
+  const info = store.projectInfo
+  if (!info) return ''
+  const current = info.current_version || '未知'
+  const latest = info.latest_version || '未知'
+  const target = store.status?.deployment === 'docker' ? '需重新拉取镜像升级' : '需拉取源码后重启'
+  return `v${current} → v${latest} · ${target}`
 })
 
 const title = computed(() => {
@@ -73,10 +92,11 @@ const icon = computed(() => {
 })
 
 onMounted(() => {
-  // 先接上后端可能正在跑的任务，再检查是否有新版本
+  // 先接上后端可能正在跑的任务，再检查是否有新版本（脚本仓库 + 平台镜像各查各的）
   void store.loadStatus()
   void store.resumeJob()
   void store.checkUpdate()
+  void store.checkProject()
 })
 
 function handleDismiss(): void {
@@ -90,6 +110,29 @@ function handlePull(): void {
 
 <template>
   <div class="update-banners">
+    <!-- ① 平台镜像有新版本（本项目自身；只能重建容器升级，页面只做提示） -->
+    <div v-if="store.projectHasUpdate" class="update-banner is-project">
+      <div class="update-content">
+        <span class="update-icon">⬆</span>
+        <div class="update-text">
+          <span class="update-title">{{ projectTitle }}</span>
+          <span class="update-detail">{{ projectDetail }}</span>
+        </div>
+      </div>
+
+      <div class="update-actions">
+        <router-link class="btn-link" to="/settings">系统信息</router-link>
+        <button
+          class="btn-dismiss"
+          type="button"
+          aria-label="关闭提示（本版本不再提醒）"
+          @click="store.dismissProject()"
+        >
+          ✕
+        </button>
+      </div>
+    </div>
+
     <!-- 仓库初始化状态 -->
     <div v-if="store.repoStatus === 'cloning'" class="repo-status-banner repo-status-cloning">
       <div class="update-content">
@@ -105,7 +148,7 @@ function handlePull(): void {
           <span class="update-detail">{{ store.repoError }}</span>
         </div>
       </div>
-      <router-link class="btn-link" to="/updates">版本管理</router-link>
+      <router-link class="btn-link" to="/updates">脚本仓库</router-link>
     </div>
 
     <!-- 更新任务 / 新版本提示 -->
@@ -127,7 +170,7 @@ function handlePull(): void {
         >
           {{ bannerMode === 'error' ? '重试' : '立即更新' }}
         </button>
-        <router-link class="btn-link" to="/updates">版本管理</router-link>
+        <router-link class="btn-link" to="/updates">脚本仓库</router-link>
         <button
           v-if="bannerMode !== 'running'"
           class="btn-dismiss"
@@ -180,6 +223,17 @@ function handlePull(): void {
 .update-banner.is-error {
   background: linear-gradient(135deg, rgba(239, 68, 68, 0.12), rgba(245, 158, 11, 0.08));
   border-bottom-color: rgba(239, 68, 68, 0.3);
+}
+
+/* 平台镜像升级：与脚本仓库的青色区分开，用紫蓝渐变提示"这是另一码事" */
+.update-banner.is-project {
+  background: linear-gradient(135deg, rgba(139, 92, 246, 0.14), rgba(59, 130, 246, 0.1));
+  border-bottom-color: rgba(139, 92, 246, 0.35);
+}
+
+.is-project .update-icon,
+.is-project .update-title {
+  color: #a78bfa;
 }
 
 .update-content {

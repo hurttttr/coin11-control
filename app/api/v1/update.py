@@ -15,6 +15,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from app.schemas.device import UpdateCheckResult
+from app.services.project_update import project_update
 from app.services.update_job import update_job_manager
 from app.services.update_settings import UpdateSettingsError
 from app.services.version_manager import version_manager
@@ -104,3 +105,14 @@ async def get_repo_status():
         "error": repo_manager.error_msg,
         "path": repo_manager.repo_path,
     }
+
+
+@router.get("/project")
+async def get_project_update(force: bool = False):
+    """**平台自身镜像**是否有新版本（顶部横幅用）。
+
+    与 /check 的区别：/check 看的是任务脚本仓库（coin11-tb，页面内可更新）；
+    这里看的是本项目镜像的 tag（只能重新拉镜像升级）。结果按 TTL 缓存，
+    `?force=true` 强制重新检查；离线环境返回 warning 而不报错。
+    """
+    return await project_update.ensure_fresh(force=force)

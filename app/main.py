@@ -2,6 +2,7 @@
 Coin11-TB Control API — FastAPI 应用入口
 """
 import asyncio
+import importlib.util
 import logging
 import os
 import secrets
@@ -22,11 +23,14 @@ from app.core.runtime import app_version
 from app.services import git_ops
 from app.services.auto_task_runner import auto_task_watcher
 from app.services.mdns_reconnect import mdns_reconnector
+from app.services.network_settings import network_settings
 from app.services.queue_control import screencast_fps
 from app.services.repo_manager import RepoManager
+from app.services.runtime_deps import runtime_deps
 from app.services.screen_capture import screen_capture
 from app.services.task_engine import task_engine
 from app.services.update_settings import update_settings
+from app.services.version_manager import version_manager
 from app.services.websocket_manager import ws_manager
 
 logger = logging.getLogger(__name__)
@@ -237,6 +241,20 @@ async def lifespan(app: FastAPI):
     else:
         logger.warning("  [WARN] ADB 未找到 — 设备管理功能将不可用")
 
+    # 脚本依赖策略：默认镜像已预装 torch/easyocr 等（WITH_SCRIPT_DEPS=1）；
+    # 精简镜像 / 上游新增依赖时，首次执行任务会按需求文件下载到持久卷。
+    # 这里只做一次 find_spec 判断（不 import，不触发任何下载），把"当前到底
+    # 需不需要等下载"直接写进启动日志，省得用户猜。
+    if not settings.RUNTIME_DEPS_AUTO_INSTALL:
+        logger.info("  脚本依赖: 自动下载已关闭（假定镜像已内置依赖）")
+    elif importlib.util.find_spec("torch") is not None:
+        logger.info("  脚本依赖: 镜像已内置，无需下载")
+    else:
+        logger.info(
+            "  脚本依赖: 未内置，首次执行任务时下载到 %s（约 1.5 GB）",
+            runtime_deps.deps_root,
+        )
+
     # 初始化 RepoManager 并自动 clone/更新 coin11-tb 仓库
     import app.services.repo_manager as rm
 
@@ -251,9 +269,28 @@ async def lifespan(app: FastAPI):
         # 老版本创建的仓库没有 core.fileMode=false；Docker Desktop 的 Windows
         # bind mount 会把所有文件报成 0777，导致每个文件都显示为已修改、pull 失败。
         await git_ops.disable_file_mode(coin11_tb_path)
+        # 把页面里配置的 GitHub 加速同步到已有仓库的 origin（幂等）：
+        # 老仓库是直连地址，用户开了加速后不重建克隆也要立刻生效。
+        applied = await version_manager.apply_network_settings()
+        for line in applied:
+            logger.info("  [OK] %s", line)
         logger.info("  [OK] coin11-tb 仓库就绪: %s", coin11_tb_path)
     else:
         logger.warning("  [WARN] coin11-tb 仓库初始化失败: %s", repo_mgr.error_msg)
+
+    # 网络设置概况（代理 / GitHub 加速 / pip 加速）：都是运行时设置，这里只报告
+    net = network_settings.get()
+    pip_desc = (
+        "关（走官方 PyPI）"
+        if not net["pip"]["enabled"]
+        else (net["pip"]["index_url"] or "跟随镜像内置源")
+    )
+    logger.info(
+        "  网络: 代理=%s GitHub加速=%s pip加速=%s",
+        "开" if net["proxy"]["enabled"] else "关",
+        "开" if net["github"]["enabled"] else "关",
+        pip_desc,
+    )
 
     # WebSocket 默认 Token 告警（前端 submodule 硬编码了默认值，故保留默认配置）
     if settings.WS_AUTH_TOKEN == "coin11-control-token":
@@ -272,7 +309,7 @@ async def lifespan(app: FastAPI):
     # 启动后台设备监视：设备上线自动触发任务，不依赖前端轮询/网页打开
     await auto_task_watcher.start()
 
-    # 启动 mDNS 补连：adb 自带 mDNS 自动连接在换网/无线调试重开后经常不触发
+    # 启动 mDNS 补连：adb 自带的 mDNS 自动连接在换网/无线调试重开后经常不触发
     # （能发现服务但 adb devices 为空），这里周期性补一次 adb connect，并且用
     # IP:端口 作为设备 ID（而非 adb-xxx._adb-tls-connect._tcp 这类伪设备名）。
     await mdns_reconnector.start()

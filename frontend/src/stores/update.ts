@@ -1,6 +1,7 @@
 import { defineStore } from 'pinia'
 import { computed, ref } from 'vue'
 import type {
+  ProjectUpdateInfo,
   UpdateInfo,
   UpdateJob,
   UpdateJobStartResponse,
@@ -16,6 +17,12 @@ const POLL_INTERVAL_MS = 800
 const MAX_POLL_FAILURES = 3
 /** 页面刷新后，"最近一次已完成任务"最多展示这么久，避免每次进页面都弹旧的成功提示 */
 const FINISHED_NOTICE_TTL_MS = 30 * 60 * 1000
+/**
+ * "平台镜像有新版本"的静音记忆：按版本号记在 localStorage。
+ * 与脚本仓库的 dismissed（本会话）不同——镜像升级要用户手动重建容器，
+ * 一直提示会烦人，但发了更新版本时应当再次提醒。
+ */
+const PROJECT_DISMISS_KEY = 'coin11:dismissed-project-version'
 
 const emptyInfo = (): UpdateInfo => ({
   has_update: false,
@@ -62,6 +69,15 @@ export const useUpdateStore = defineStore('update', () => {
   const settingsError = ref<string | null>(null)
   const dismissed = ref(false)
 
+  // ── 平台镜像版本（本项目自身，不是 coin11-tb）──
+  const projectInfo = ref<ProjectUpdateInfo | null>(null)
+  const projectChecking = ref(false)
+  const projectError = ref<string | null>(null)
+  /** 用户点过"知道了"的版本号；下一个版本发布时会自动重新提示 */
+  const projectDismissedVersion = ref(
+    typeof localStorage !== 'undefined' ? (localStorage.getItem(PROJECT_DISMISS_KEY) ?? '') : '',
+  )
+
   // ── 派生状态 ──
   const pulling = computed(() => job.value.status === 'running')
   const jobFinished = computed(
@@ -69,6 +85,13 @@ export const useUpdateStore = defineStore('update', () => {
   )
   const repoStatus = computed(() => status.value?.repo_status ?? 'unknown')
   const repoError = computed(() => status.value?.repo_error || null)
+
+  /** 平台镜像有新版本，且用户没有对"这个版本"点过忽略 */
+  const projectHasUpdate = computed(() => {
+    const info = projectInfo.value
+    if (!info?.has_update) return false
+    return projectDismissedVersion.value !== info.latest_version
+  })
 
   // 轮询句柄与请求状态（不需要响应式）
   let pollTimer: ReturnType<typeof setInterval> | null = null
@@ -297,6 +320,39 @@ export const useUpdateStore = defineStore('update', () => {
     dismissed.value = true
   }
 
+  // ── 平台镜像版本 ──
+
+  /**
+   * 检查本项目镜像是否有新版本。
+   * 失败（离线 / 内网 / registry 不可达）只记录 projectError，不影响页面其它功能。
+   */
+  async function checkProject(options: { force?: boolean } = {}): Promise<void> {
+    if (projectChecking.value) return
+    projectChecking.value = true
+    projectError.value = null
+    try {
+      const path = options.force ? '/api/update/project?force=true' : '/api/update/project'
+      const data = await apiFetch<ProjectUpdateInfo>(path)
+      projectInfo.value = isRecord(data) ? (data as unknown as ProjectUpdateInfo) : null
+    } catch (e) {
+      projectError.value = errMessage(e, '检查平台版本失败')
+      console.error('[UpdateStore] checkProject failed:', projectError.value)
+    } finally {
+      projectChecking.value = false
+    }
+  }
+
+  /** 忽略"当前这个版本"的提示（存 localStorage，换版本后会重新提示） */
+  function dismissProject(): void {
+    const version = projectInfo.value?.latest_version ?? ''
+    projectDismissedVersion.value = version
+    try {
+      if (version) localStorage.setItem(PROJECT_DISMISS_KEY, version)
+    } catch {
+      // 隐私模式下 localStorage 可能不可写：仅本会话生效，不报错
+    }
+  }
+
   /** 仅清除错误状态（与 devices store 保持一致的 clearError 约定） */
   function clearError(): void {
     error.value = null
@@ -313,6 +369,8 @@ export const useUpdateStore = defineStore('update', () => {
     dismissed.value = false
     error.value = null
     settingsError.value = null
+    projectInfo.value = null
+    projectError.value = null
   }
 
   return {
@@ -327,15 +385,21 @@ export const useUpdateStore = defineStore('update', () => {
     error,
     settingsError,
     dismissed,
+    projectInfo,
+    projectChecking,
+    projectError,
     // derived
     pulling,
     jobFinished,
     repoStatus,
     repoError,
+    projectHasUpdate,
     // actions
     loadStatus,
     loadSettings,
     checkUpdate,
+    checkProject,
+    dismissProject,
     startPull,
     reclone,
     resumeJob,

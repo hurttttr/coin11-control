@@ -14,6 +14,7 @@ from datetime import datetime
 from app.core.config import Settings, get_settings
 from app.core.runtime import app_version, deployment_mode
 from app.services import git_ops
+from app.services.network_settings import network_settings
 from app.services.update_settings import UpdateSettingsError, update_settings
 
 logger = logging.getLogger(__name__)
@@ -249,14 +250,17 @@ class VersionManager:
         applied: list[str] = []
         repo = self.repo_path
         if git_ops.is_git_repo(repo) and effective_url:
+            # 注意：set_remote_url 内部会按 GitHub 加速设置改写地址，
+            # 因此这里拿"改写后"的目标值做比对，否则每次保存都会误判为"需要修改"。
+            desired_url = network_settings.rewrite_github(effective_url)
             current_url = await git_ops.get_remote_url(repo)
-            if current_url != effective_url:
+            if current_url != desired_url:
                 stdout, stderr, rc = await git_ops.set_remote_url(repo, effective_url)
                 if rc != 0:
                     raise UpdateSettingsError(
                         f"仓库地址已保存，但更新 origin 失败: {stderr or stdout}"
                     )
-                applied.append(f"origin 已从 {current_url or '(空)'} 改为 {effective_url}")
+                applied.append(f"origin 已从 {current_url or '(空)'} 改为 {desired_url}")
 
         # 让后续 reclone 使用新地址（repo_manager 在 lifespan 中创建）
         import app.services.repo_manager as rm
@@ -274,6 +278,29 @@ class VersionManager:
             "effective_repo_url": effective_url,
             "applied": applied,
         }
+
+    async def apply_network_settings(self) -> list[str]:
+        """把「GitHub 加速」设置同步到已有仓库的 origin（幂等）。
+
+        开启加速 → origin 改写成 前缀 + github 地址；关闭 → 还原成直连地址。
+        启动时与页面保存网络设置后各调用一次。返回人类可读的变更说明。
+        """
+        repo = self.repo_path
+        if not git_ops.is_git_repo(repo):
+            return []
+        desired = network_settings.rewrite_github(self.repo_url)
+        if not desired:
+            return []
+        current = await git_ops.get_remote_url(repo)
+        if current == desired:
+            return []
+        # 直接写 desired：set_remote_url 会再走一次 rewrite（幂等），不用额外分支
+        _, err, rc = await git_ops.set_remote_url(repo, desired)
+        if rc != 0:
+            logger.warning("[VersionManager] 同步 origin 失败: %s", err)
+            return []
+        self._invalidate_status()
+        return [f"origin 已从 {current or '(空)'} 改为 {desired}"]
 
     def remember_pull_result(
         self, previous_commit: str, current_commit: str, branch: str

@@ -23,7 +23,7 @@ const routes: RouteRecordRaw[] = [
     path: '/updates',
     name: 'updates',
     component: () => import('@/views/UpdateView.vue'),
-    meta: { title: '版本管理', icon: 'update' },
+    meta: { title: '脚本仓库', icon: 'update' },
   },
   {
     path: '/settings',
