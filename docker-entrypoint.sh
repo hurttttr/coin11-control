@@ -40,5 +40,16 @@ fix_owner() {
 fix_owner /app/data
 fix_owner /home/app/.android
 
+# 降权后 HOME 仍是镜像 ENV 里的 /root（权限 700、属主 root）：任何往 ~ 写缓存的库都会
+# Permission denied —— 实测 easyocr 在 utils.py import 期就创建 /root/.EasyOCR/model
+# 直接失败（任务脚本连 import 都过不去）。必须显式把 HOME 指到可写的家目录。
+export HOME=/home/app
+
+# OCR 模型默认放持久卷，否则每次重建容器都要重下 ~100MB（jaided.ai 速度很慢）。
+# /app/data 只读（无 bind 挂载/只读挂载）时不设，退回 $HOME/.EasyOCR 至少能跑起来。
+if [ -z "${EASYOCR_MODULE_PATH:-}" ] && [ -w /app/data ]; then
+    export EASYOCR_MODULE_PATH=/app/data/easyocr
+fi
+
 # setpriv 来自 util-linux，debian slim 基础镜像自带
 exec setpriv --reuid="$APP_UID" --regid="$APP_GID" --init-groups "$@"

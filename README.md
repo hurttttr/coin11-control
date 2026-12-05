@@ -4,7 +4,7 @@
 
 **多设备安卓自动化任务控制平台**
 
-[![Version](https://img.shields.io/badge/版本-v0.5.1-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
+[![Version](https://img.shields.io/badge/版本-v0.5.2-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white)]()
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white)]()
 [![Vue 3](https://img.shields.io/badge/Frontend-Vue_3-4FC08D?style=flat-square&logo=vue.js&logoColor=white)]()
@@ -227,6 +227,20 @@ docker exec coin11-control adb devices    # 应与 Windows 上 adb devices 的�
 3. 手机需 Android 11+ 且与 NAS 在同一 VLAN（访客网络、AP 隔离会挡掉组播）。
 4. ARM 架构 NAS 用不了自动发现：镜像会回退到 Debian adb（无 mDNS 后端），见[方式一](#方式一nas--linux)末尾的处理办法。
 
+### 任务脚本报 `PermissionError: '/root/.EasyOCR/model'`？
+
+任务日志里出现 `import utils` 直接失败、堆栈指向 `easyocr.Reader` 与 `/root/.EasyOCR`，
+说明进程是以非 root 身份跑的（0.4.4 起入口脚本会降权到 `app`），但 `HOME` 还指向 root 的家目录。
+
+v0.5.2 已在入口脚本里修好。**老镜像临时绕过**：在 compose 的 `environment` 里加两行，然后 `up -d`：
+
+```yaml
+      - HOME=/home/app
+      - EASYOCR_MODULE_PATH=/app/data/easyocr
+```
+
+`/app/data` 是持久卷，模型放这里还能避免每次重建容器都重新下载（约 100MB，jaided.ai 很慢）。
+
 ### 通用说明
 
 ```bash
@@ -432,6 +446,25 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 <summary><strong>0.5.x — 设备详情页布局重构 / Docker 自动发现</strong></summary>
 
 <details open>
+<summary><strong>v0.5.2 (2026-12-05)</strong> — 🔧 修复降权运行导致的 /root 权限错误（任务脚本 import 阶段就失败）</summary>
+
+**🐛 关键修复：**
+
+- 🔧 **任务脚本报 `PermissionError: '/root/.EasyOCR/model'`** — 0.4.4 起主进程由 `setpriv`
+  降权到 `app(10001)`，但镜像的 `HOME` 仍是 `/root`（权限 700、属主 root）。easyocr 在
+  `coin11_tb/utils.py` **import 期**就创建 `$HOME/.EasyOCR/model`，于是所有任务脚本连
+  `import utils` 都过不去（连带 onnxruntime 的 telemetry 写入失败）。入口脚本现在显式
+  `export HOME=/home/app`。
+- 💾 **OCR 模型落到持久卷** — 未显式设置 `EASYOCR_MODULE_PATH` 时，入口脚本默认指向
+  `/app/data/easyocr`，重建容器不再重新下载约 100MB 模型（`/app/data` 只读时自动退回
+  `$HOME/.EasyOCR`）。
+
+**📖 文档：** Docker 章节补充该报错的排查与临时绕过办法（老镜像可在 compose 里加
+`HOME=/home/app`、`EASYOCR_MODULE_PATH=/app/data/easyocr` 两个环境变量）。
+
+</details>
+
+<details>
 <summary><strong>v0.5.1 (2026-12-05)</strong> — 🔌 Docker 内无线调试自动发现（mDNS）</summary>
 
 **🐛 关键修复：**
