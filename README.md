@@ -4,7 +4,7 @@
 
 **多设备安卓自动化任务控制平台**
 
-[![Version](https://img.shields.io/badge/版本-v0.5.2-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
+[![Version](https://img.shields.io/badge/版本-v0.6.0-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white)]()
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white)]()
 [![Vue 3](https://img.shields.io/badge/Frontend-Vue_3-4FC08D?style=flat-square&logo=vue.js&logoColor=white)]()
@@ -50,7 +50,8 @@
 - Docker 多阶段构建
 - GitHub Actions 测试 + 自动打包
 - 一键启动脚本（`scripts/`：`setup` / `start` / `dev`，含 `.bat` 双击壳）
-- 版本管理页：更新实时进度 / 日志、GitHub 仓库地址配置、一键重新克隆
+- 脚本仓库页：更新实时进度 / 日志、仓库地址配置、一键重新克隆
+- 设置页：代理 / GitHub 加速 / pip 加速、自动任务、系统信息
 
 **🔒 安全**
 - 可选 API Token 鉴权
@@ -303,12 +304,53 @@ no-input = true
 - 海外构建：`docker build --build-arg PYPI_INDEX_URL=https://pypi.org/simple .`
   （CI 的 GitHub runner 在海外，已显式这么传）
 - 换镜像源：`--build-arg PYPI_INDEX_URL=https://mirrors.ustc.edu.cn/pypi/simple`
-- 内网源：运行期用环境变量覆盖（留空则用上面这份 pip.conf）
 
-```yaml
-environment:
-  - RUNTIME_DEPS_PIP_INDEX_URL=         # 留空 = 用镜像内 pip.conf；内网源就填地址
-  # - RUNTIME_DEPS_AUTO_INSTALL=0       # 精简镜像里想彻底关闭自动下载时用
+### 运行期网络设置（网页「设置」页）
+
+代理、GitHub 加速、pip 加速都是**运行时设置**——换宽带、换 NAS、临时开代理都不用重建镜像。
+三项都落在 `network_settings.json`（Docker 下在 `/app/data` 持久卷内），保存即生效：
+
+| 设置 | 作用范围 | 说明 |
+|---|---|---|
+| HTTP / SOCKS 代理 | git、pip 子进程 | 同时下发 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`（大小写两套：git 读小写、Python 读大写） |
+| GitHub 加速 | 脚本仓库的 clone / pull | 前缀式镜像：`https://ghfast.top/` + 原始地址。开启后自动改写仓库 `origin`，关闭后还原 |
+| pip 加速 | 按需安装脚本依赖 | 开 = 用镜像源（可自定义，留空跟随 `/etc/pip.conf`）；关 = 强制官方 PyPI |
+
+页面上每项都有「测试连通性」：GitHub 走 `git ls-remote`，pip 直接探索引页，配完能立刻验证。
+对应的 API：
+
+```bash
+curl http://127.0.0.1:8000/api/network              # 读取设置 + 当前生效值
+curl -X POST http://127.0.0.1:8000/api/network/test \
+  -H 'Content-Type: application/json' -d '{"target":"github"}'   # 或 "pip"
+```
+
+> 改 GitHub 加速会改写仓库 `origin`（不是只影响下一次 pull）。如果用的是 ssh 地址
+> （`git@github.com:...`），前缀式镜像不支持，会被原样保留。
+
+### 两类版本提示（页面顶部横幅）
+
+两者独立检查、可以同时出现，升级方式完全不同：
+
+| 提示 | 检查对象 | 能做什么 |
+|---|---|---|
+| **平台镜像有新版本** | 本项目镜像的 tag（默认 `ghcr.io/hurttttr/coin11-control`） | 页面**不能**自升级；横幅给「复制升级命令」：`docker compose pull && docker compose up -d` |
+| **新版本可用**（脚本仓库） | coin11-tb 仓库的提交 | 页面里可直接「立即更新」（见「脚本仓库」页） |
+
+镜像版本的判定：GHCR registry API 读 tag 列表（匿名可读公开包），只比较 `x.y.z` 形式
+（`0.5`、`latest`、commit sha 不参与），取最大值与当前 `app_version()` 比较。
+
+- 结果缓存 6 小时（`PROJECT_UPDATE_TTL_SECONDS`），避免每次刷新页面都打 registry；
+- 离线 / 内网访问不到 registry 时**只记录提示、不弹横幅**，不影响页面其它功能；
+- 点横幅的 ✕ 只忽略"当前这个版本"（记在 localStorage），下一个版本发布后会重新提示；
+- 「设置 → 系统信息」里有同样的信息 + 「检查镜像更新」按钮（强制刷新缓存）。
+
+```bash
+# 只想确认有没有新版
+curl http://127.0.0.1:8000/api/update/project            # 走缓存
+curl "http://127.0.0.1:8000/api/update/project?force=true"  # 强制重查
+# 完全关闭（离线部署）
+# PROJECT_UPDATE_CHECK=0
 ```
 
 torch 走 `download.pytorch.org` 的 CPU 轮子（PyPI 上的 linux `torch` 是 CUDA 构建，会连带
@@ -401,6 +443,14 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 | `GET` | `/api/settings/auto-tasks` | 获取自动任务脚本列表 |
 | `PUT` | `/api/settings/auto-tasks` | 设置自动任务脚本列表 |
 
+### 网络与加速设置
+
+| 方法 | 路径 | 说明 |
+|------|------|------|
+| `GET` | `/api/network` | 读取代理 / GitHub 加速 / pip 加速设置 + 当前生效值 |
+| `PUT` | `/api/network` | 保存并立即生效（GitHub 加速会同步改写仓库 `origin`） |
+| `POST` | `/api/network/test` | 连通性自检：`{"target":"github"}` 或 `{"target":"pip"}` |
+
 ### 其他
 
 | 方法 | 路径 | 说明 |
@@ -408,7 +458,8 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 | `GET` | `/api/health` | 健康检查 |
 | `GET` | `/api/scripts` | 可用脚本列表 |
 | `GET` | `/api/update/status` | 仓库 / 部署环境信息（不发起网络请求） |
-| `GET` | `/api/update/check` | 检查任务脚本仓库更新 |
+| `GET` | `/api/update/check` | 检查任务脚本仓库（coin11-tb）更新 |
+| `GET` | `/api/update/project` | 检查**本项目镜像**是否有新版本（`?force=true` 跳过缓存） |
 | `POST` | `/api/update/pull` | 启动异步更新任务（`202`，进度走 `/progress`） |
 | `GET` | `/api/update/progress` | 当前 / 最近一次更新任务的进度与日志 |
 | `GET` / `PUT` | `/api/update/settings` | 读取 / 保存 GitHub 仓库地址与跟踪分支 |
@@ -416,9 +467,12 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 | `POST` | `/api/deps/install` | 后台触发依赖安装（`?force=true` 强制重装） |
 | `POST` | `/api/update/reclone` | 备份旧目录并重新克隆（需 `{"confirm":true}`） |
 
-### 版本管理（`/updates`）
+### 脚本仓库（`/updates`）
 
-侧边栏「版本管理」页面用于管理任务脚本仓库（coin11-tb）：
+侧边栏「脚本仓库」页面用于管理任务脚本仓库（coin11-tb）：
+
+> 原先这一页叫「版本管理」，同时塞了平台自身的版本 / 部署信息，与"仓库版本"混在一起。
+> 0.6.0 起拆开：**平台信息挪到「设置 → 系统信息」**，本页只讲脚本仓库。
 
 - **实时进度**：更新任务拆成「检查仓库 → 拉取引用 → 比对差异 → 合并更新 → 校验」阶段，
   页面展示进度条、阶段、耗时与逐行日志；任务在后端进程内运行，**刷新页面可继续接上**。
@@ -429,8 +483,8 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
   不会删除。
 
 > 🐳 **Docker 部署**：本页可在容器内更新**任务脚本仓库**（挂载在 `/app/data/coin11_tb`）。
-> 平台本体（后端 + 前端镜像）不支持页面自更新，升级请执行
-> `docker compose pull && docker compose up -d`。
+> 平台本体（后端 + 前端镜像）不支持页面自更新：有新版时页面顶部会提示，按 README 的
+> Docker 章节重新拉取镜像即可。
 
 > 🪟 **Windows 挂载修复**：Docker Desktop 把 bind mount 中的文件暴露为 `0777`，
 > 旧版本会因此把每个脚本都判定为"已修改"，`git pull` 直接失败。现在所有 git 命令
@@ -443,6 +497,55 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 > 版本说明按 `0.x` 系列分组折叠：先展开系列，再展开具体版本。
 
 <details open>
+<summary><strong>0.6.x — 网络与加速设置 / 平台镜像版本提示</strong></summary>
+
+<details open>
+<summary><strong>v0.6.0 (2026-12-05)</strong> — 🎛 设置页重构：代理 / GitHub 加速 / pip 加速，平台镜像新版提示</summary>
+
+**✨ 新功能：**
+
+- 🎛 **「设置」页重构** — 原来「版本管理」一页同时承载"脚本仓库版本"和"平台自身信息"，主题混在一起。
+  现在拆为：**脚本仓库**（仓库来源 / 版本对比 / 更新 / 重新克隆）与 **设置**（网络与加速 +
+  自动任务 + 系统信息）。
+- 🌐 **网络代理** — 页面配置 HTTP / SOCKS 代理，作用于 git 与 pip 子进程（同时下发大写与小写
+  变量：git 读小写、Python 读大写）；`不走代理` 默认排除回环与 `host.docker.internal`。
+- 🚀 **GitHub 加速** — 前缀式镜像（默认 `https://ghfast.top/`），开启后自动改写仓库 `origin`，
+  关闭自动还原；ssh 地址（`git@github.com:`）不做改写。
+- ⬇ **pip 加速开关** — 开：用镜像源（可自定义，留空跟随镜像内 `/etc/pip.conf`）；关：强制走官方
+  PyPI。优先级：页面开关 > `RUNTIME_DEPS_PIP_INDEX_URL` > 镜像内 pip.conf。
+- ⬆ **平台镜像版本提示** — 顶部横幅与脚本仓库的更新提示并存：读 GHCR 的 tag 列表判断本项目
+  镜像是否有新版（结果缓存 6 小时，离线只降级为提示）；点 ✕ 只忽略"当前这个版本"。
+- 📊 **依赖状态可见** — `GET /api/deps` 首次访问补一次探测，设置页直接显示"已就绪 / 未安装"，
+  并提供「立即安装 / 重装」。
+- 🔌 **ADB mDNS 自动补连** — 换网、无线调试重开、adb server 重启后 `adb devices` 为空但
+  `adb mdns services` 能看到设备时，周期性执行一次 `adb connect` 自愈（每轮以 adb 实际设备
+  列表为准，不缓存状态）。
+- 🧪 **连通性自检** — 代理 / GitHub 加速 / pip 源三项各有一个「测试」按钮（`git ls-remote` 与
+  索引页探测），配完立刻能验证。
+
+**🐳 Docker：**
+
+- **脚本依赖默认预装进镜像**（654 MB 拉取 / 2.58 GB 解压）。实测对比：预装 = 一次压缩层拉取 +
+  首任务零等待；按需 = 141 MB 镜像 + 首任务下载 1.5 GB **未压缩 wheel**（约 18 分钟，且要求
+  宿主机能访问 PyPI）。只做设备管理时可 `--build-arg WITH_SCRIPT_DEPS=0` 构建精简镜像（141 MB）。
+- **pip 加速写进镜像** `/etc/pip.conf`（镜像源 + timeout 30 / retries 5），构建期、运行期按需
+  安装、手工 `docker exec pip` 全部生效；重型依赖层加 BuildKit 缓存挂载，改其它内容重建不再
+  重下 1.5 GB。
+- **打包清理** — `tests/`、`demo/`、`docs/`、pytest 临时目录、以及任务运行时落在仓库根目录的
+  `tb_*_coin11_launcher.py`（含宿主机绝对路径）不再进入镜像。
+
+**🐛 修复：**
+
+- 预装镜像升级后，持久卷里过期的依赖指纹会触发一次无谓的 1.5 GB 重装，且卷里的旧依赖会通过
+  `PYTHONPATH` 盖住镜像内新版 —— 现在区分"依赖来自镜像还是来自卷"，镜像够用时不注入、不重装。
+- `opencv-python` 与 `opencv-python-headless` 被同时安装（两份 `.libs` 多占约 200 MB，且 cv2 实际
+  加载哪一份取决于安装顺序）—— 统一钉 headless 版本。
+
+</details>
+
+</details>
+
+<details>
 <summary><strong>0.5.x — 设备详情页布局重构 / Docker 自动发现</strong></summary>
 
 <details open>
