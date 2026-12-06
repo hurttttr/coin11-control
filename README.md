@@ -510,7 +510,7 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 **🐛 修复：**
 
 - 依赖安装的失败冷却哨兵在刚启动的 CI runner 上会把首次安装误判为「冷却期内刚失败过」，导致打包闸门偶发失败。
-- 推送前预检改用 Docker Hub 官方 token 交换流程：先用 PAT 换取短期 bearer token，探针 tag 推完即删，并顺带清理历史 `ci-preflight-*` tag。
+- 推送前预检改用 Docker Hub 官方 token 交换流程；探针 tag 固定为 `ci-preflight` 并每次覆盖推送，不再按 commit 生成新 tag、不再累积（也不需要 PAT 的 Delete 权限）。
 - 推后 tag 校验改为逐个检查 `metadata-action` 输出的全部 tag（此前只检查了第一个）。
 
 </details>
