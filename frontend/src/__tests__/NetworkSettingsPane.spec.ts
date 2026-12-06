@@ -87,6 +87,80 @@ describe('NetworkSettingsPane（设置页的网络与加速面板）', () => {
     wrapper.unmount()
   })
 
+  it('pip 预设点击后填入地址、发候选测速请求并显示延迟', async () => {
+    const api = mockApi({
+      'POST /api/network/test': {
+        ok: true,
+        target: 'pip',
+        url: 'https://mirrors.aliyun.com/pypi/simple/',
+        elapsed_ms: 86,
+        detail: 'HTTP 200',
+      },
+    })
+    const wrapper = mount(SettingsView)
+    await settle(wrapper)
+
+    const aliyun = wrapper.findAll('.pip-presets .preset-item')[1]
+    await aliyun.trigger('click')
+    await settle(wrapper)
+
+    expect((wrapper.find('.pip-index').element as HTMLInputElement).value).toBe(
+      'https://mirrors.aliyun.com/pypi/simple/',
+    )
+    const post = api.calls.find(
+      (c) =>
+        c.method === 'POST' &&
+        c.url === '/api/network/test' &&
+        (c.body as Record<string, string> | undefined)?.url,
+    )
+    expect(post?.body).toEqual({
+      target: 'pip',
+      url: 'https://mirrors.aliyun.com/pypi/simple/',
+    })
+    expect(
+      wrapper.findAll('.pip-presets .preset-item')[1].find('.preset-latency').text(),
+    ).not.toBe('点击测速')
+    wrapper.unmount()
+  })
+
+  it('GitHub 预设与自定义输入并存：预设测速走版本检查地址，自定义仍可保存', async () => {
+    const api = mockApi({
+      'POST /api/network/test': {
+        ok: true,
+        target: 'github',
+        url: 'https://gh-proxy.com/https://api.github.com/repos/hurttttr/coin11-control/tags?per_page=100',
+        elapsed_ms: 132,
+        detail: 'HTTP 200',
+      },
+    })
+    const wrapper = mount(SettingsView)
+    await settle(wrapper)
+    await wrapper.find('.toggle-github').setValue(true)
+
+    // 第一个预设是"直连"，第二个才是 gh-proxy
+    const proxy = wrapper.findAll('.github-presets .preset-item')[1]
+    await proxy.trigger('click')
+    await settle(wrapper)
+
+    const post = api.calls.find((c) => {
+      const body = c.body as Record<string, string> | undefined
+      return c.method === 'POST' && body?.target === 'github' && body?.url
+    })
+    expect((post?.body as Record<string, string> | undefined)?.url).toBe('https://gh-proxy.com/')
+    expect(wrapper.find('.github-mirror').element).toHaveProperty(
+      'value',
+      'https://gh-proxy.com/',
+    )
+
+    // 用户仍可改成自定义地址，保存时原样提交
+    await wrapper.find('.github-mirror').setValue('https://my-proxy.example/')
+    await wrapper.find('.btn-save-network').trigger('click')
+    await settle(wrapper)
+    const put = api.calls.find((c) => c.method === 'PUT' && c.url === '/api/network')
+    expect(put?.body).toMatchObject({ github: { mirror: 'https://my-proxy.example/' } })
+    wrapper.unmount()
+  })
+
   it('保存失败时展示后端 detail', async () => {
     mockApi({ 'PUT /api/network': new Error('启用代理时至少填写 HTTP 或 HTTPS 代理地址') })
     const wrapper = mount(SettingsView)

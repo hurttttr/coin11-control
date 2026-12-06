@@ -49,6 +49,20 @@ export function defaultRoutes(): Routes {
       effective_repo_url: 'https://github.com/czl0325/coin11-tb.git',
       origin_url: 'https://github.com/czl0325/coin11-tb.git',
     },
+    presets: {
+      github_mirrors: [
+        { name: 'gh-proxy', url: 'https://gh-proxy.com/' },
+        { name: 'ghfast.top', url: 'https://ghfast.top/' },
+      ],
+      pip_indexes: [
+        { name: '清华 TUNA', url: 'https://pypi.tuna.tsinghua.edu.cn/simple' },
+        { name: '阿里云', url: 'https://mirrors.aliyun.com/pypi/simple/' },
+      ],
+    },
+    version_check: {
+      enabled: false,
+      url: 'https://api.github.com/repos/hurttttr/coin11-control/tags?per_page=100',
+    },
   }
   return {
     'GET /api/scripts': [],
@@ -136,6 +150,8 @@ export function defaultRoutes(): Routes {
       notes: '',
       warning: '',
       disabled: false,
+      source: 'registry',
+      check_url: 'https://registry.hub.docker.com/v2/hurttttr/coin11-control/tags/list',
     },
   }
 }

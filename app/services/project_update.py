@@ -4,11 +4,13 @@
 重新拉镜像升级（`docker compose pull && docker compose up -d`），页面做不了，
 所以这里只负责"告诉用户有新版了 + 怎么升"。
 
-判定依据：镜像仓库的 tag 列表（registry API，匿名可读公开包），
-与 app_version()（当前运行的版本）做语义化版本比较：
+判定依据：先读 GitHub 仓库的 tag（本项目 tag 与镜像 tag 一一对应），
+失败或未开启加速时再退回镜像仓库 registry API，与 app_version() 做语义化版本比较：
 
-    1. Docker Hub: GET https://registry.hub.docker.com/v2/<name>/tags/list  → 全部 tag
-       GHCR:       GET https://ghcr.io/v2/<owner>/<name>/tags/list           → 全部 tag
+    1. GitHub:   GET https://api.github.com/repos/<owner>/<name>/tags
+       （开启 GitHub 加速时套用页面配置的前缀，与 clone 共用同一条链路）
+       Docker Hub: GET https://registry.hub.docker.com/v2/<name>/tags/list
+       GHCR:       GET https://ghcr.io/v2/<owner>/<name>/tags/list
     2. 只保留 x.y.z 形式的 tag（`0.5`、`latest`、commit sha 这类不参与比较）
     3. 取最大值与当前版本比较
 
@@ -33,12 +35,14 @@ from typing import Any
 
 from app.core.config import get_settings
 from app.core.runtime import app_version
+from app.services.network_settings import normalize_mirror, network_settings
 
 logger = logging.getLogger(__name__)
 
 _SEMVER_RE = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)$")
 _MAX_TAG_PAGES = 5
 _MAX_NOTES_CHARS = 800
+_GITHUB_TAGS_PATH = "https://api.github.com/repos/{repo}/tags?per_page=100"
 
 
 def parse_version(text: str) -> tuple[int, int, int] | None:
@@ -49,10 +53,51 @@ def parse_version(text: str) -> tuple[int, int, int] | None:
     return int(match.group(1)), int(match.group(2)), int(match.group(3))
 
 
-def _http_json(url: str, *, timeout: float, headers: dict[str, str] | None = None) -> Any:
+def _http_json(
+    url: str,
+    *,
+    timeout: float,
+    headers: dict[str, str] | None = None,
+    proxies: dict[str, str] | None = None,
+) -> Any:
     request = urllib.request.Request(url, headers=headers or {})
-    with urllib.request.urlopen(request, timeout=timeout) as resp:  # noqa: S310 - 固定/可配置的镜像仓库地址
+    opener = (
+        urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
+        if proxies
+        else None
+    )
+    response = (
+        opener.open(request, timeout=timeout)
+        if opener
+        else urllib.request.urlopen(request, timeout=timeout)  # noqa: S310 - 固定/可配置的地址
+    )
+    with response as resp:
         return json.loads(resp.read().decode("utf-8", "replace"))
+
+
+def github_repo_from_image(image: str) -> str:
+    """镜像名 → GitHub 的 owner/name；不是这种结构时返回空（不猜仓库）。"""
+    try:
+        _, repository = _split_image(image)
+    except ValueError:
+        return ""
+    parts = repository.split("/")
+    return repository if len(parts) == 2 else ""
+
+
+def github_tags_url(repo: str, mirror: str | None = None) -> str:
+    """版本检查实际请求的 GitHub API 地址。
+
+    mirror=None → 使用已保存的加速设置；传入字符串（含空串=直连）→ 按候选前缀拼装，
+    供页面"测速"在保存之前就能试任意镜像。
+    """
+    base = _GITHUB_TAGS_PATH.format(repo=repo)
+    if mirror is None:
+        return network_settings.proxy_github_url(base)
+    prefix = normalize_mirror(mirror)
+    if not prefix or base.startswith(prefix):
+        return base
+    return prefix + base
 
 
 class ProjectUpdateChecker:
@@ -103,6 +148,9 @@ class ProjectUpdateChecker:
             "deployment": "",
             "notes": "",
             "warning": "",
+            # 便于页面显示"这次版本检查实际打的是哪个地址"
+            "source": "",
+            "check_url": "",
         }
 
     def _check_sync(self, settings) -> dict:
@@ -114,13 +162,33 @@ class ProjectUpdateChecker:
 
         try:
             registry, repository = _split_image(image)
-            token = self._registry_token(registry, repository, budget.left())
-            tags = self._list_tags(registry, repository, token, budget)
+            tags: list[str] = []
+            source = ""
+            check_url = ""
+            repo = github_repo_from_image(repository)
+            # 开启 GitHub 加速时优先走 GitHub tag API（同一前缀、同一代理），
+            # 避免 NAS 直连 Docker Hub / GHCR 超时；失败则退回原来的 registry。
+            if repo and network_settings.get()["github"]["enabled"]:
+                try:
+                    check_url = github_tags_url(repo)
+                    tags = self._github_tags(repo, budget)
+                    source = "github-api"
+                except Exception as e:  # noqa: BLE001 - 加速失败不能让版本检查整体失败
+                    logger.info("[ProjectUpdate] GitHub 加速检查失败，回退 registry: %s", e)
+                    check_url = ""
+            if not tags:
+                token = self._registry_token(registry, repository, budget.left())
+                tags = self._list_tags(registry, repository, token, budget)
+                source = "registry"
+                check_url = f"https://{registry}/v2/{repository}/tags/list"
         except Exception as e:  # noqa: BLE001 - 任何网络/解析问题都只降级为提示
             logger.info("[ProjectUpdate] 检查平台镜像版本失败: %s", e)
             result["warning"] = f"无法检查平台版本：{e}"
             result["checked_at"] = _now()
             return result
+
+        result["source"] = source
+        result["check_url"] = check_url
 
         # 显式建列表（不用列表推导 + 过滤）：mypy 才能把这一项收敛成非 Optional，
         # 下面的版本比较才不会被判成 "tuple 与 None 比较"。
@@ -143,13 +211,40 @@ class ProjectUpdateChecker:
         result["notes"] = self._release_notes(repository, latest_tag, budget.left(2.0))
         return result
 
+    def _github_tags(self, repo: str, budget: _Budget) -> list[str]:
+        """读取 GitHub tag API（地址已按加速设置改写）。"""
+        data = _http_json(
+            github_tags_url(repo),
+            timeout=budget.left(),
+            headers={
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "coin11-control",
+            },
+            proxies=network_settings.urllib_proxies(),
+        )
+        if not isinstance(data, list):
+            raise ValueError("GitHub API 返回格式异常")
+        tags: list[str] = []
+        for entry in data:
+            if isinstance(entry, dict) and entry.get("name"):
+                tags.append(str(entry["name"]))
+        return tags
+
     def _registry_token(self, registry: str, repository: str, timeout: float) -> str:
-        """GHCR 匿名 token（公开包不需要凭据）。Docker Hub 公开仓库匿名可读。"""
-        if registry != "ghcr.io":
+        """公开仓库的匿名 token（Docker Hub 的 tags API 现在也要求 Bearer）。"""
+        if registry == "ghcr.io":
+            url = f"https://{registry}/token?scope=repository:{repository}:pull&service={registry}"
+        elif registry == "registry.hub.docker.com":
+            url = (
+                "https://auth.docker.io/token"
+                f"?service=registry.docker.io&scope=repository:{repository}:pull"
+            )
+        else:
             return ""
         data = _http_json(
-            f"https://{registry}/token?scope=repository:{repository}:pull&service={registry}",
+            url,
             timeout=timeout,
+            proxies=network_settings.urllib_proxies(),
         )
         return str((data or {}).get("token") or "")
 
@@ -161,9 +256,20 @@ class ProjectUpdateChecker:
         url = f"https://{registry}/v2/{repository}/tags/list?n=1000"
         headers = {"Authorization": f"Bearer {token}"} if token else {}
 
+        proxies = network_settings.urllib_proxies()
+        opener = (
+            urllib.request.build_opener(urllib.request.ProxyHandler(proxies))
+            if proxies
+            else None
+        )
         for _ in range(_MAX_TAG_PAGES):
             request = urllib.request.Request(url, headers=headers)
-            with urllib.request.urlopen(request, timeout=budget.left()) as resp:  # noqa: S310
+            response = (
+                opener.open(request, timeout=budget.left())
+                if opener
+                else urllib.request.urlopen(request, timeout=budget.left())  # noqa: S310
+            )
+            with response as resp:
                 body = json.loads(resp.read().decode("utf-8", "replace"))
                 tags.extend(str(t) for t in (body.get("tags") or []))
                 link = resp.headers.get("Link") or ""
@@ -182,12 +288,15 @@ class ProjectUpdateChecker:
         # repository 形如 hurttttr/coin11-control，与 GitHub 仓库同名
         candidates = [f"v{tag}", tag]
         for tag_name in candidates:
-            url = f"https://api.github.com/repos/{repository}/releases/tags/{tag_name}"
+            url = network_settings.proxy_github_url(
+                f"https://api.github.com/repos/{repository}/releases/tags/{tag_name}"
+            )
             try:
                 data = _http_json(
                     url,
                     timeout=timeout,
                     headers={"Accept": "application/vnd.github+json", "User-Agent": "coin11-control"},
+                    proxies=network_settings.urllib_proxies(),
                 )
             except (urllib.error.HTTPError, urllib.error.URLError, OSError, ValueError):
                 continue

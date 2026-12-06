@@ -159,16 +159,21 @@ no-input = true
 | 设置 | 作用范围 | 说明 |
 |---|---|---|
 | HTTP / SOCKS 代理 | git、pip 子进程 | 同时下发 `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`（大小写两套：git 读小写、Python 读大写） |
-| GitHub 加速 | 脚本仓库的 clone / pull | 前缀式镜像：`https://ghfast.top/` + 原始地址。开启后自动改写仓库 `origin`，关闭后还原 |
+| GitHub 加速 | 脚本仓库 clone / pull + 系统信息版本检查 | 前缀式镜像：`https://gh-proxy.com/` + 原始地址。开启后自动改写仓库 `origin`，版本检查也走同一前缀 |
 | pip 加速 | 按需安装脚本依赖 | 开 = 用镜像源（可自定义，留空跟随 `/etc/pip.conf`）；关 = 强制官方 PyPI |
 
-页面上每项都有「测试连通性」：GitHub 走 `git ls-remote`，pip 直接探索引页，配完能立刻验证。
-对应的 API：
+GitHub 与 pip 两栏都预置了常见镜像，点预设会**填入地址并同时测一次延迟**；「全部测速」可横向对比。
+输入框始终可改成自己的地址，用「测自定义」验证即可，不需要先保存。延迟只是当前网络的一次探测，
+不代表大文件下载速度。
+
+「测试连通性」测的是当前已保存配置：GitHub 走 `git ls-remote`，pip 直接探索引页。测候选地址的 API：
 
 ```bash
-curl http://127.0.0.1:8000/api/network              # 读取设置 + 当前生效值
+curl http://127.0.0.1:8000/api/network              # 读取设置 + 预设 + 当前生效值
 curl -X POST http://127.0.0.1:8000/api/network/test \
-  -H 'Content-Type: application/json' -d '{"target":"github"}'   # 或 "pip"
+  -H 'Content-Type: application/json' -d '{"target":"github","url":"https://gh-proxy.com/"}'
+curl -X POST http://127.0.0.1:8000/api/network/test \
+  -H 'Content-Type: application/json' -d '{"target":"pip","url":"https://mirrors.aliyun.com/pypi/simple/"}'
 ```
 
 > 改 GitHub 加速会改写仓库 `origin`（不是只影响下一次 pull）。如果用的是 ssh 地址
@@ -183,8 +188,10 @@ curl -X POST http://127.0.0.1:8000/api/network/test \
 | **平台镜像有新版本** | 本项目镜像的 tag（默认 `hurttttr/coin11-control`） | 页面**不能**自升级；横幅给「复制升级命令」：`docker compose pull && docker compose up -d` |
 | **新版本可用**（脚本仓库） | coin11-tb 仓库的提交 | 页面里可直接「立即更新」（见「脚本仓库」页） |
 
-镜像版本的判定：Docker Hub / GHCR registry API 读 tag 列表（匿名可读公开包），只比较 `x.y.z` 形式
+镜像版本的判定：开启 GitHub 加速时先读 GitHub tag API（`api.github.com`，套用页面配置的前缀），
+失败或未开启时回退 Docker Hub / GHCR registry API（匿名可读公开包）；只比较 `x.y.z` 形式
 （`0.5`、`latest`、commit sha 不参与），取最大值与当前 `app_version()` 比较。
+系统信息里会显示本次实际请求的地址，方便确认加速是否生效。
 
 - 结果缓存 6 小时（`PROJECT_UPDATE_TTL_SECONDS`），避免每次刷新页面都打 registry；
 - 离线 / 内网访问不到 registry 时**只记录提示、不弹横幅**，不影响页面其它功能；

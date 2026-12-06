@@ -124,6 +124,10 @@ export interface ProjectUpdateInfo {
   /** 检查失败原因（离线 / 私有镜像 / 无标签），非空时 has_update 一定为 false */
   warning: string
   disabled?: boolean
+  /** 本次 tag 来源：github-api（走加速前缀）| registry（回退镜像仓库） */
+  source?: string
+  /** 本次版本检查实际请求的地址，便于页面核对加速是否生效 */
+  check_url?: string
 }
 
 export interface UpdateSettingsSaveResponse {
@@ -185,10 +189,27 @@ export interface NetworkRepoInfo {
   origin_url: string
 }
 
+export interface NetworkPreset {
+  name: string
+  url: string
+}
+
+export interface NetworkVersionCheckInfo {
+  enabled: boolean
+  /** 系统信息检查版本时实际会请求的 GitHub API 地址 */
+  url: string
+}
+
 export interface NetworkSettingsInfo {
   settings: NetworkSettings
   effective: NetworkEffective
   repo: NetworkRepoInfo
+  /** 后端预设的镜像与索引源；用户仍可输入任意自定义地址 */
+  presets: {
+    github_mirrors: NetworkPreset[]
+    pip_indexes: NetworkPreset[]
+  }
+  version_check: NetworkVersionCheckInfo
   /** 保存后实际做的变更（例如改写了 origin） */
   applied?: string[]
 }

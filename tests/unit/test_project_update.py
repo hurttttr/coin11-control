@@ -106,6 +106,21 @@ def test_same_version_no_update(checker, monkeypatch):
     assert result["latest_version"] == "0.5.2"
 
 
+def test_docker_hub_uses_anonymous_token(checker, monkeypatch):
+    """Docker Hub tags API 已要求 Bearer，匿名 token 也要拿到。"""
+    captured: dict = {}
+
+    def fake_http_json(url, *, timeout, headers=None, proxies=None):
+        captured["url"] = url
+        return {"token": "anon-token"}
+
+    monkeypatch.setattr(pu, "_http_json", fake_http_json)
+    token = checker._registry_token("registry.hub.docker.com", "owner/name", 5)
+    assert token == "anon-token"
+    assert captured["url"].startswith("https://auth.docker.io/token?")
+    assert "repository:owner/name:pull" in captured["url"]
+
+
 def test_network_failure_degrades_to_warning(checker, monkeypatch):
     def boom(*_a, **_k):
         raise urllib.error.URLError("network is unreachable")
@@ -117,6 +132,46 @@ def test_network_failure_degrades_to_warning(checker, monkeypatch):
     assert result["has_update"] is False
     assert "无法检查平台版本" in result["warning"]
     assert result["checked_at"], "失败也要记录检查时间，页面才能显示'上次检查'"
+
+
+def test_github_acceleration_uses_mirror(checker, monkeypatch):
+    """开启 GitHub 加速后，版本检查走前缀化的 GitHub API，不再直连 registry。"""
+    mirror = "https://gh-proxy.com/"
+
+    class FakeNet:
+        def get(self):
+            return {"github": {"enabled": True, "mirror": mirror}}
+
+        def urllib_proxies(self):
+            return {}
+
+        def proxy_github_url(self, url):
+            return url if url.startswith(mirror) else mirror + url
+
+    monkeypatch.setattr(pu, "network_settings", FakeNet())
+    monkeypatch.setattr(checker, "_github_tags", lambda repo, budget: ["v0.6.0", "0.5.2"])
+
+    def registry_should_not_run(*_a, **_k):
+        raise AssertionError("加速成功时不应回退 registry")
+
+    monkeypatch.setattr(checker, "_registry_token", registry_should_not_run)
+    result = checker._check_sync(get_settings())
+
+    assert result["source"] == "github-api"
+    assert result["latest_version"] == "v0.6.0"
+    assert result["check_url"] == (
+        mirror + "https://api.github.com/repos/hurttttr/coin11-control/tags?per_page=100"
+    )
+
+
+def test_github_tags_url_candidate_prefix():
+    """页面测速可以传未保存的候选前缀，空串表示直连。"""
+    assert pu.github_tags_url("a/b", "gh-proxy.com") == (
+        "https://gh-proxy.com/https://api.github.com/repos/a/b/tags?per_page=100"
+    )
+    assert pu.github_tags_url("a/b", "") == (
+        "https://api.github.com/repos/a/b/tags?per_page=100"
+    )
 
 
 def test_missing_semver_tags_warns(checker, monkeypatch):

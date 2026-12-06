@@ -112,6 +112,11 @@ def test_rewrite_github(store):
     # 幂等：已经是镜像地址不再套一层
     mirrored = store.rewrite_github("https://github.com/a/b.git")
     assert store.rewrite_github(mirrored) == mirrored
+    # GitHub API 也走同一前缀（系统信息版本检查依赖它）
+    assert (
+        store.proxy_github_url("https://api.github.com/repos/a/b/tags")
+        == "https://ghfast.top/https://api.github.com/repos/a/b/tags"
+    )
     # 非 github 地址 / ssh 地址不动
     assert store.rewrite_github("https://gitee.com/a/b.git") == "https://gitee.com/a/b.git"
     assert store.rewrite_github("git@github.com:a/b.git") == "git@github.com:a/b.git"
@@ -119,6 +124,16 @@ def test_rewrite_github(store):
     # 关闭加速 → 原样返回
     store.save({"github": {"enabled": False, "mirror": "https://ghfast.top"}})
     assert store.rewrite_github("https://github.com/a/b.git") == "https://github.com/a/b.git"
+
+
+def test_presets_exposed(store):
+    """预设只做页面候选，不能改变用户可自定义地址的权利。"""
+    presets = store.snapshot()["presets"]
+    assert any(p["url"] == "https://gh-proxy.com/" for p in presets["github_mirrors"])
+    assert any(p["url"] == "https://pypi.tuna.tsinghua.edu.cn/simple" for p in presets["pip_indexes"])
+    # 自定义地址照常保存
+    store.save({"github": {"enabled": True, "mirror": "https://my-proxy.example/"}})
+    assert store.get()["github"]["mirror"] == "https://my-proxy.example/"
 
 
 def test_pip_switch_semantics(store, monkeypatch):
@@ -190,3 +205,39 @@ def test_runtime_deps_uses_page_pip_setting(store, monkeypatch, tmp_path):
     args = manager._pip_args()
     assert args[args.index("--index-url") + 1] == "https://mirrors.ustc.edu.cn/pypi/simple"
     get_settings.cache_clear()
+
+
+async def test_network_test_accepts_unsaved_candidate(monkeypatch):
+    """预设/自定义测速不需要先保存；github 候选走版本检查的真实 API 地址。"""
+    from fastapi import HTTPException
+
+    from app.api.v1 import network as net_api
+
+    monkeypatch.setenv("PROJECT_UPDATE_IMAGE", "hurttttr/coin11-control")
+    get_settings.cache_clear()
+    calls: list[str] = []
+
+    async def fake_to_thread(func, *args):
+        calls.append(func.__name__)
+        return True, "HTTP 200"
+
+    monkeypatch.setattr(net_api.asyncio, "to_thread", fake_to_thread)
+    try:
+        result = await net_api.test_network(
+            net_api.NetworkTestRequest(target="github", url="https://gh-proxy.com/")
+        )
+    finally:
+        get_settings.cache_clear()
+
+    assert calls == ["_test_github_api"]
+    assert result["url"] == (
+        "https://gh-proxy.com/https://api.github.com/repos/"
+        "hurttttr/coin11-control/tags?per_page=100"
+    )
+
+    try:
+        await net_api.test_network(net_api.NetworkTestRequest(target="pip", url="ftp://bad/simple"))
+    except HTTPException as e:
+        assert e.status_code == 400
+    else:
+        raise AssertionError("非法候选地址应返回 400")

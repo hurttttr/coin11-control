@@ -64,6 +64,24 @@ DEFAULTS: dict = {
     },
 }
 
+# 页面预设：只列常见、近期仍有维护的服务；是否可用由页面实测延迟决定，不在这里保证。
+# GitHub 前缀式镜像用于 clone / raw / GitHub API（系统信息的版本检查走 API）。
+GITHUB_MIRROR_PRESETS: tuple[dict[str, str], ...] = (
+    {"name": "gh-proxy", "url": "https://gh-proxy.com/"},
+    {"name": "gh-proxy 备用", "url": "https://gh-proxy.org/"},
+    {"name": "ghfast.top", "url": "https://ghfast.top/"},
+    {"name": "ghproxy.net", "url": "https://ghproxy.net/"},
+)
+
+# pip 索引预设：清华/阿里/腾讯/中科大是当前主流公共源；官方 PyPI 放最后方便对比。
+PIP_INDEX_PRESETS: tuple[dict[str, str], ...] = (
+    {"name": "清华 TUNA", "url": "https://pypi.tuna.tsinghua.edu.cn/simple"},
+    {"name": "阿里云", "url": "https://mirrors.aliyun.com/pypi/simple/"},
+    {"name": "腾讯云", "url": "https://mirrors.cloud.tencent.com/pypi/simple/"},
+    {"name": "中科大 USTC", "url": "https://pypi.mirrors.ustc.edu.cn/simple/"},
+    {"name": "官方 PyPI", "url": "https://pypi.org/simple"},
+)
+
 # 允许的代理协议；host 必须存在。不接受 file:// 之类
 _PROXY_SCHEMES = ("http", "https", "socks5", "socks5h")
 # no_proxy 只做最基本的字符白名单：逗号分隔的域名/IP/通配，不允许空白与引号
@@ -126,9 +144,21 @@ def normalize_no_proxy(raw: str) -> str:
     return value
 
 
+# 前缀式 GitHub 加速服务支持的域名：仓库、raw、gist 与 API。
+# 版本检查用的是 api.github.com，必须一起纳入，否则"开了加速"却仍在直连。
+_GITHUB_PROXY_HOSTS = (
+    "github.com",
+    "www.github.com",
+    "api.github.com",
+    "raw.githubusercontent.com",
+    "gist.github.com",
+    "gist.githubusercontent.com",
+)
+
+
 def _is_github_url(url: str) -> bool:
     host = (urlparse(url).hostname or "").lower()
-    return host in ("github.com", "www.github.com")
+    return host in _GITHUB_PROXY_HOSTS
 
 
 class NetworkSettingsStore:
@@ -274,11 +304,11 @@ class NetworkSettingsStore:
             or DEFAULT_PIP_INDEX
         )
 
-    def rewrite_github(self, url: str) -> str:
-        """把 github.com 的 https 地址改写成镜像前缀形式（幂等）。
+    def proxy_github_url(self, url: str) -> str:
+        """把 GitHub 的 http(s) 地址套上镜像前缀（幂等）。
 
-        ssh / git@ 形式不做改写：那类地址走的是 22 端口 SSH，
-        前缀式镜像服务不支持，硬拼只会得到一个坏地址。
+        比 rewrite_github 更通用：除了仓库地址，也覆盖 api.github.com，
+        供系统信息读取 tag 列表时使用。git@ / ssh 不做改写（前缀服务只走 HTTPS）。
         """
         value = (url or "").strip()
         if not value:
@@ -296,6 +326,18 @@ class NetworkSettingsStore:
             return value
         return mirror + value
 
+    def rewrite_github(self, url: str) -> str:
+        """兼容旧调用：仓库地址的镜像改写，语义同 proxy_github_url。"""
+        return self.proxy_github_url(url)
+
+    def urllib_proxies(self) -> dict[str, str]:
+        """urllib 的 ProxyHandler 只认小写键；把代理设置转成它要的格式。"""
+        return {
+            key.lower(): value
+            for key, value in self.proxy_env().items()
+            if key.lower() in ("http", "https")
+        }
+
     def snapshot(self) -> dict:
         """供 GET /api/network 展示：设置 + 当前实际生效的值。"""
         data = self._load()
@@ -312,6 +354,11 @@ class NetworkSettingsStore:
                     "pip_index_url": DEFAULT_PIP_INDEX,
                     "no_proxy": DEFAULT_NO_PROXY,
                 },
+            },
+            # 预设只做展示；用户仍可自由输入任意地址，保存时照常走同一套校验。
+            "presets": {
+                "github_mirrors": [dict(item) for item in GITHUB_MIRROR_PRESETS],
+                "pip_indexes": [dict(item) for item in PIP_INDEX_PRESETS],
             },
         }
 

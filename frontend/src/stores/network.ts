@@ -23,6 +23,10 @@ export const useNetworkStore = defineStore('network', () => {
   const settings = ref<NetworkSettings>(emptySettings())
   const effective = ref<NetworkSettingsInfo['effective'] | null>(null)
   const repo = ref<NetworkRepoInfo | null>(null)
+  const presets = ref<NetworkSettingsInfo['presets']>({
+    github_mirrors: [],
+    pip_indexes: [],
+  })
   const loading = ref(false)
   const saving = ref(false)
   const error = ref<string | null>(null)
@@ -55,6 +59,7 @@ export const useNetworkStore = defineStore('network', () => {
       settings.value = { ...emptySettings(), ...(data.settings ?? {}) }
       effective.value = data.effective ?? null
       repo.value = data.repo ?? null
+      presets.value = data.presets ?? presets.value
       loaded.value = true
     } catch (e) {
       error.value = errMessage(e, '加载网络设置失败')
@@ -77,6 +82,7 @@ export const useNetworkStore = defineStore('network', () => {
       settings.value = { ...emptySettings(), ...(data.settings ?? {}) }
       effective.value = data.effective ?? null
       repo.value = data.repo ?? null
+      presets.value = data.presets ?? presets.value
       applied.value = data.applied ?? []
       return true
     } catch (e) {
@@ -89,18 +95,26 @@ export const useNetworkStore = defineStore('network', () => {
   }
 
   /**
-   * 连通性自检。
+   * 连通性 / 延迟自检。
    * @param target 后端支持的目标（github / pip）
    * @param key    结果存放的键；代理与 GitHub 加速打的都是 GitHub，
    *               但结果要分别展示，所以允许单独指定（默认与 target 相同）
+   * @param url    待测候选地址（可选）：github 视为镜像前缀，pip 视为索引 URL。
+   *               不传时测当前已保存的设置，保持旧行为。
    */
-  async function runTest(target: 'github' | 'pip', key: string = target): Promise<void> {
+  async function runTest(
+    target: 'github' | 'pip',
+    key: string = target,
+    url?: string,
+  ): Promise<void> {
     tests.value = { ...tests.value, [key]: 'running' }
+    const body: Record<string, string> = { target }
+    if (url !== undefined) body.url = url
     try {
       const result = await apiFetch<NetworkTestResult>('/api/network/test', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ target }),
+        body: JSON.stringify(body),
       })
       tests.value = { ...tests.value, [key]: result }
     } catch (e) {
@@ -143,6 +157,7 @@ export const useNetworkStore = defineStore('network', () => {
     settings,
     effective,
     repo,
+    presets,
     loading,
     saving,
     error,

@@ -2,6 +2,7 @@
 import { computed, onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useNetworkStore } from '@/stores/network'
+import type { NetworkPreset, NetworkTestResult } from '@/types'
 
 /*
  * 「网络与加速」设置面板。
@@ -15,12 +16,60 @@ import { useNetworkStore } from '@/stores/network'
  * 三者互不相干，拆开后各自好读也好测。
  */
 const store = useNetworkStore()
-const { settings, effective, repo, loading, saving, saveError, applied, tests, deps, depsError } =
-  storeToRefs(store)
+const {
+  settings,
+  effective,
+  repo,
+  presets,
+  loading,
+  saving,
+  saveError,
+  applied,
+  tests,
+  deps,
+  depsError,
+} = storeToRefs(store)
 
 const proxyTest = computed(() => tests.value.proxy ?? null)
 const githubTest = computed(() => tests.value.github ?? null)
 const pipTest = computed(() => tests.value.pip ?? null)
+
+type PresetKind = 'github' | 'pip'
+type TestState = NetworkTestResult | 'running' | null
+
+/** GitHub 预设前面补一个"直连"项，方便和加速前缀对比延迟 */
+const githubPresetOptions = computed<NetworkPreset[]>(() => [
+  { name: '直连 GitHub', url: '' },
+  ...(presets.value?.github_mirrors ?? []),
+])
+const pipPresetOptions = computed<NetworkPreset[]>(() => presets.value?.pip_indexes ?? [])
+
+function presetKey(kind: PresetKind, url: string): string {
+  return `preset:${kind}:${url}`
+}
+
+function presetState(kind: PresetKind, url: string): TestState {
+  return tests.value[presetKey(kind, url)] ?? null
+}
+
+function customState(kind: PresetKind): TestState {
+  return tests.value[`custom:${kind}`] ?? null
+}
+
+function testText(state: TestState): string {
+  if (!state) return '点击测速'
+  if (state === 'running') return '测速中…'
+  return `${state.ok ? '✓' : '✗'} ${state.elapsed_ms}ms`
+}
+
+function testClass(state: TestState): string {
+  if (!state || state === 'running') return ''
+  return state.ok ? 'ok' : 'bad'
+}
+
+function testDetail(state: TestState): string {
+  return state && state !== 'running' ? state.detail : ''
+}
 
 /** 依赖状态文案：把后端状态词翻译成人话 */
 const depsLabel = computed(() => {
@@ -59,6 +108,25 @@ function testResult(which: 'proxy' | 'github' | 'pip'): string {
 async function testTarget(which: 'proxy' | 'github' | 'pip'): Promise<void> {
   // 代理与 GitHub 加速打的都是 GitHub 连通性，但结果分开显示；pip 打索引源
   await store.runTest(which === 'pip' ? 'pip' : 'github', which)
+}
+
+/** 点击预设：填入输入框，同时用版本检查/索引真实地址测一次延迟 */
+async function choosePreset(kind: PresetKind, url: string): Promise<void> {
+  if (kind === 'github') settings.value.github.mirror = url
+  else settings.value.pip.index_url = url
+  await store.runTest(kind, presetKey(kind, url), url)
+}
+
+async function testAllPresets(kind: PresetKind): Promise<void> {
+  const options = kind === 'github' ? githubPresetOptions.value : pipPresetOptions.value
+  await Promise.all(options.map((p) => store.runTest(kind, presetKey(kind, p.url), p.url)))
+}
+
+/** 自定义地址测速：不需要先保存，直接测输入框里的内容 */
+async function testCustom(kind: PresetKind): Promise<void> {
+  const url =
+    kind === 'github' ? settings.value.github.mirror : settings.value.pip.index_url
+  await store.runTest(kind, `custom:${kind}`, url ?? '')
 }
 
 onMounted(() => {
@@ -187,8 +255,25 @@ onMounted(() => {
         </div>
 
         <div class="fields" :class="{ dim: !store.githubActive }">
-          <label class="field">
-            <span class="field-label">镜像地址（前缀）</span>
+          <div class="field">
+            <span class="field-label-row">
+              <span class="field-label">镜像地址（前缀）</span>
+              <button
+                class="btn-link"
+                type="button"
+                :disabled="!store.githubActive || customState('github') === 'running'"
+                @click="testCustom('github')"
+              >
+                {{ customState('github') === 'running' ? '测速中…' : '测自定义' }}
+              </button>
+              <span
+                v-if="customState('github') && customState('github') !== 'running'"
+                :class="['inline-test', testClass(customState('github'))]"
+                :title="testDetail(customState('github'))"
+              >
+                {{ testText(customState('github')) }}
+              </span>
+            </span>
             <input
               v-model="settings.github.mirror"
               class="text-input github-mirror"
@@ -199,9 +284,42 @@ onMounted(() => {
               :placeholder="effective?.defaults.github_mirror ?? 'https://ghfast.top/'"
             />
             <span class="field-hint">
-              最终地址 = 镜像前缀 + 原始仓库地址，例如 https://ghfast.top/https://github.com/…
+              最终地址 = 镜像前缀 + 原始仓库地址；系统信息的版本检查也走这里。
             </span>
-          </label>
+          </div>
+
+          <div class="preset-block github-presets">
+            <div class="preset-head">
+              <span class="preset-title">热门镜像 · 点击填入并测速</span>
+              <button
+                class="btn-link"
+                type="button"
+                :disabled="!store.githubActive"
+                @click="testAllPresets('github')"
+              >
+                全部测速
+              </button>
+            </div>
+            <div class="preset-list">
+              <button
+                v-for="p in githubPresetOptions"
+                :key="p.url"
+                :class="['preset-item', { selected: settings.github.mirror === p.url }]"
+                type="button"
+                :disabled="!store.githubActive"
+                @click="choosePreset('github', p.url)"
+              >
+                <span class="preset-name">{{ p.name }}</span>
+                <span class="preset-url">{{ p.url || '直连 API' }}</span>
+                <span
+                  :class="['preset-latency', testClass(presetState('github', p.url))]"
+                  :title="testDetail(presetState('github', p.url))"
+                >
+                  {{ testText(presetState('github', p.url)) }}
+                </span>
+              </button>
+            </div>
+          </div>
 
           <div class="kv-inline">
             <span class="kv-label">当前 origin</span>
@@ -246,8 +364,25 @@ onMounted(() => {
         </div>
 
         <div class="fields" :class="{ dim: !store.pipActive }">
-          <label class="field">
-            <span class="field-label">镜像源</span>
+          <div class="field">
+            <span class="field-label-row">
+              <span class="field-label">镜像源</span>
+              <button
+                class="btn-link"
+                type="button"
+                :disabled="!store.pipActive || customState('pip') === 'running'"
+                @click="testCustom('pip')"
+              >
+                {{ customState('pip') === 'running' ? '测速中…' : '测自定义' }}
+              </button>
+              <span
+                v-if="customState('pip') && customState('pip') !== 'running'"
+                :class="['inline-test', testClass(customState('pip'))]"
+                :title="testDetail(customState('pip'))"
+              >
+                {{ testText(customState('pip')) }}
+              </span>
+            </span>
             <input
               v-model="settings.pip.index_url"
               class="text-input pip-index"
@@ -260,7 +395,41 @@ onMounted(() => {
             <span class="field-hint">
               留空 = 跟随镜像内置源（{{ effective?.defaults.pip_index_url }}）；关闭开关则强制走官方 PyPI
             </span>
-          </label>
+          </div>
+
+          <div class="preset-block pip-presets">
+            <div class="preset-head">
+              <span class="preset-title">热门镜像 · 点击填入并测速</span>
+              <button
+                class="btn-link"
+                type="button"
+                :disabled="!store.pipActive"
+                @click="testAllPresets('pip')"
+              >
+                全部测速
+              </button>
+            </div>
+            <div class="preset-list">
+              <button
+                v-for="p in pipPresetOptions"
+                :key="p.url"
+                :class="['preset-item', { selected: settings.pip.index_url === p.url }]"
+                type="button"
+                :disabled="!store.pipActive"
+                @click="choosePreset('pip', p.url)"
+              >
+                <span class="preset-name">{{ p.name }}</span>
+                <span class="preset-url">{{ p.url.replace('https://', '') }}</span>
+                <span
+                  :class="['preset-latency', testClass(presetState('pip', p.url))]"
+                  :title="testDetail(presetState('pip', p.url))"
+                >
+                  {{ testText(presetState('pip', p.url)) }}
+                </span>
+              </button>
+            </div>
+            <span class="field-hint">延迟只是当前网络的一次探测，不代表大文件下载速度。</span>
+          </div>
 
           <div class="deps-row">
             <div class="deps-info">
@@ -524,6 +693,134 @@ onMounted(() => {
   font-size: 11px;
   color: var(--text-muted);
   line-height: 1.55;
+}
+
+/* ── 预设镜像 / 自定义测速 ── */
+.field-label-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.btn-link {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-family: inherit;
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.btn-link:hover:not(:disabled) {
+  text-decoration: underline;
+}
+
+.btn-link:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.btn-link:focus-visible,
+.preset-item:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.inline-test {
+  font-size: 11px;
+}
+
+.inline-test.ok,
+.preset-latency.ok {
+  color: var(--success);
+}
+
+.inline-test.bad,
+.preset-latency.bad {
+  color: var(--error);
+}
+
+.preset-block {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--border);
+}
+
+.preset-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.preset-title {
+  font-size: 11.5px;
+  color: var(--text-secondary);
+  font-weight: 500;
+}
+
+.preset-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.preset-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-width: 0;
+  max-width: 100%;
+  padding: 6px 9px;
+  border-radius: 7px;
+  border: 1px solid var(--border);
+  background: rgba(10, 14, 26, 0.45);
+  color: var(--text-secondary);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.2s, background 0.2s;
+}
+
+.preset-item:hover:not(:disabled) {
+  border-color: var(--border-accent);
+}
+
+.preset-item.selected {
+  border-color: var(--border-accent);
+  background: var(--accent-dim);
+}
+
+.preset-item:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.preset-name {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.preset-url {
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 10px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.preset-latency {
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 10px;
+  color: var(--text-muted);
 }
 
 .kv-inline {

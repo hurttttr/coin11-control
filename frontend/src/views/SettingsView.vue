@@ -3,6 +3,7 @@ import { computed, onMounted, ref, useId } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useTaskStore } from '@/stores/tasks'
 import { useUpdateStore } from '@/stores/update'
+import { useNetworkStore } from '@/stores/network'
 import { apiFetch, errMessage } from '@/utils/api'
 import ErrorBanner from '@/components/common/ErrorBanner.vue'
 import NetworkSettingsPane from '@/components/settings/NetworkSettingsPane.vue'
@@ -22,6 +23,7 @@ interface AutoTasksSettings {
 
 const taskStore = useTaskStore()
 const updateStore = useUpdateStore()
+const networkStore = useNetworkStore()
 const { scripts, error: taskError } = storeToRefs(taskStore)
 const { status: repoStatus, projectInfo, projectChecking, projectHasUpdate } = storeToRefs(updateStore)
 
@@ -39,6 +41,8 @@ const saveError = ref<string | null>(null)
 const deploymentLabel = computed(() =>
   repoStatus.value?.deployment === 'docker' ? 'Docker 容器' : '源码运行',
 )
+/** 系统信息的版本检查跟随「网络与加速」里的 GitHub 加速开关 */
+const versionAccelerated = computed(() => networkStore.settings.github.enabled)
 const repoStateLabel = computed(() => {
   switch (repoStatus.value?.repo_status) {
     case 'ready':
@@ -180,7 +184,9 @@ async function handleSave(): Promise<void> {
       <div class="section-header with-tools">
         <div>
           <h2 class="section-title">系统信息</h2>
-          <p class="section-desc">平台本体（后端 / 前端镜像）不会自更新，升级需重新拉取镜像</p>
+          <p class="section-desc">
+            平台本体（后端 / 前端镜像）不会自更新，升级需重新拉取镜像；版本检查会跟随 GitHub 加速设置（当前：{{ versionAccelerated ? '已启用加速' : '直连' }}）
+          </p>
         </div>
         <div class="section-tools">
           <span v-if="projectInfo?.checked_at" class="checked-at">
@@ -228,6 +234,12 @@ async function handleSave(): Promise<void> {
         <div v-if="projectInfo?.image" class="kv-row">
           <dt>镜像地址</dt>
           <dd class="mono ellipsis" :title="projectInfo.image">{{ projectInfo.image }}</dd>
+        </div>
+        <div v-if="projectInfo?.check_url" class="kv-row">
+          <dt>版本来源</dt>
+          <dd class="mono ellipsis" :title="projectInfo.check_url">
+            {{ projectInfo.source === 'github-api' ? 'GitHub API' : '镜像仓库' }} · {{ projectInfo.check_url }}
+          </dd>
         </div>
       </dl>
 
