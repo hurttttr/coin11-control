@@ -212,3 +212,16 @@ jobs:
             echo "ok: ${tag}"
           done <<< "${{ steps.meta.outputs.tags }}"
           echo "::notice title=Push verified::全部 tag 已确认存在于 Docker Hub"
+
+      # Docker Hub 的 Overview 不是从 GitHub 自动同步的，显式用 PAT 写进去。
+      # 用精简的 DOCKERHUB.md 而不是 README.md：后者超过 Hub 的 25 KB 上限会被截断。
+      # 该 action 要求 PAT 具备 read/write/delete 权限。
+      - name: Update Docker Hub overview
+        uses: peter-evans/dockerhub-description@v5
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          repository: ${{ secrets.DOCKERHUB_USERNAME }}/coin11-control
+          readme-filepath: ./DOCKERHUB.md
+          short-description: Android 设备自动化控制平台，预装签到脚本依赖的 Docker 镜像
+
