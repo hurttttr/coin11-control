@@ -6,7 +6,7 @@ on:
     tags: ["v*"]                  # 打 tag 时自动触发
 
 env:
-  DOCKER_IMAGE: ghcr.io/${{ github.repository }}
+  DOCKER_IMAGE: docker.io/${{ secrets.DOCKERHUB_USERNAME }}/coin11-control
 
 jobs:
   # ---------- 发布前测试闸门 ----------
@@ -52,12 +52,11 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Log in to GitHub Container Registry
+      - name: Log in to Docker Hub
         uses: docker/login-action@v3
         with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Docker metadata
         id: meta

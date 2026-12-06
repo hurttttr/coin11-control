@@ -17,7 +17,7 @@ const router = createRouter({
 
 function projectInfo(overrides: Partial<ProjectUpdateInfo> = {}): ProjectUpdateInfo {
   return {
-    image: 'ghcr.io/hurttttr/coin11-control',
+    image: 'hurttttr/coin11-control',
     current_version: '0.5.2',
     latest_version: '0.6.0',
     has_update: true,

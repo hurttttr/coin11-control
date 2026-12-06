@@ -305,7 +305,7 @@
     }
     if (p === '/api/update/project') {
       return Promise.resolve(json({
-        image: 'ghcr.io/hurttttr/coin11-control',
+        image: 'hurttttr/coin11-control',
         current_version: '0.6.0', latest_version: '0.6.0',
         has_update: false, checked_at: new Date().toISOString(),
         deployment: 'source', notes: '', warning: '', disabled: false

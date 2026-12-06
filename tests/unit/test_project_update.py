@@ -32,6 +32,17 @@ def test_parse_version():
 
 
 def test_split_image():
+    # Docker Hub: owner/name → registry.hub.docker.com
+    assert _split_image("hurttttr/coin11-control") == (
+        "registry.hub.docker.com",
+        "hurttttr/coin11-control",
+    )
+    # Docker Hub 显式 docker.io/owner/name
+    assert _split_image("docker.io/hurttttr/coin11-control") == (
+        "registry.hub.docker.com",
+        "hurttttr/coin11-control",
+    )
+    # GHCR: registry/owner/name
     assert _split_image("ghcr.io/hurttttr/coin11-control") == (
         "ghcr.io",
         "hurttttr/coin11-control",
@@ -48,7 +59,7 @@ def test_next_link():
 
 @pytest.fixture()
 def checker(monkeypatch):
-    monkeypatch.setenv("PROJECT_UPDATE_IMAGE", "ghcr.io/hurttttr/coin11-control")
+    monkeypatch.setenv("PROJECT_UPDATE_IMAGE", "hurttttr/coin11-control")
     monkeypatch.setenv("PROJECT_UPDATE_CHECK", "1")
     monkeypatch.setenv("PROJECT_UPDATE_TTL_SECONDS", "3600")
     get_settings.cache_clear()

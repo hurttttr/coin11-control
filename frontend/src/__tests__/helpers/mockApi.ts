@@ -127,7 +127,7 @@ export function defaultRoutes(): Routes {
     },
     // 平台镜像版本（顶部横幅 + 设置页系统信息）
     'GET /api/update/project': {
-      image: 'ghcr.io/hurttttr/coin11-control',
+      image: 'hurttttr/coin11-control',
       current_version: '0.5.2',
       latest_version: '0.5.2',
       has_update: false,

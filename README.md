@@ -250,7 +250,7 @@ docker compose pull && docker compose up -d
 
 # 不用 compose 时直接 docker run
 docker run -d --name coin11-control -p 8000:8000 -v coin11-data:/app/data \
-  ghcr.io/hurttttr/coin11-control:latest
+  docker.io/hurttttr/coin11-control:latest
 ```
 
 **镜像默认预装任务脚本依赖**（拉取约 790 MB / 本地解压约 3.1 GB），容器起来就能直接跑任务。
@@ -334,10 +334,10 @@ curl -X POST http://127.0.0.1:8000/api/network/test \
 
 | 提示 | 检查对象 | 能做什么 |
 |---|---|---|
-| **平台镜像有新版本** | 本项目镜像的 tag（默认 `ghcr.io/hurttttr/coin11-control`） | 页面**不能**自升级；横幅给「复制升级命令」：`docker compose pull && docker compose up -d` |
+| **平台镜像有新版本** | 本项目镜像的 tag（默认 `hurttttr/coin11-control`） | 页面**不能**自升级；横幅给「复制升级命令」：`docker compose pull && docker compose up -d` |
 | **新版本可用**（脚本仓库） | coin11-tb 仓库的提交 | 页面里可直接「立即更新」（见「脚本仓库」页） |
 
-镜像版本的判定：GHCR registry API 读 tag 列表（匿名可读公开包），只比较 `x.y.z` 形式
+镜像版本的判定：Docker Hub / GHCR registry API 读 tag 列表（匿名可读公开包），只比较 `x.y.z` 形式
 （`0.5`、`latest`、commit sha 不参与），取最大值与当前 `app_version()` 比较。
 
 - 结果缓存 6 小时（`PROJECT_UPDATE_TTL_SECONDS`），避免每次刷新页面都打 registry；
@@ -359,7 +359,7 @@ torch 走 `download.pytorch.org` 的 CPU 轮子（PyPI 上的 linux `torch` 是 
 离线 / 纯内网机器：直接用默认镜像（已预装依赖）`docker save` 带走即可：
 
 ```bash
-docker save ghcr.io/hurttttr/coin11-control:latest | gzip > coin11.tar.gz
+docker save hurttttr/coin11-control:latest | gzip > coin11.tar.gz
 # 拷到离线机器
 docker load -i coin11.tar.gz
 ```

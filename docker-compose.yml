@@ -4,7 +4,7 @@
 
 services:
   server:
-    image: ghcr.io/hurttttr/coin11-control:latest
+    image: hurttttr/coin11-control:latest
     container_name: coin11-control
     ports:
       - "8000:8000"

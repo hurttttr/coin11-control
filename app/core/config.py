@@ -62,7 +62,7 @@ class Settings(BaseSettings):
     # 关掉后完全不发起检查（离线部署可设为 0）。
     PROJECT_UPDATE_CHECK: bool = True
     # 镜像地址（GHCR 的 registry API：/token + /tags/list）
-    PROJECT_UPDATE_IMAGE: str = "ghcr.io/hurttttr/coin11-control"
+    PROJECT_UPDATE_IMAGE: str = "hurttttr/coin11-control"
     # 检查结果缓存时长（秒）。镜像发版不频繁，6 小时足够，也避免反复打 registry。
     PROJECT_UPDATE_TTL_SECONDS: float = 21600.0
     # 单次检查的网络超时（秒）；离线/内网环境靠它快速失败。

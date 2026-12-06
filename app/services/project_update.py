@@ -4,13 +4,13 @@
 重新拉镜像升级（`docker compose pull && docker compose up -d`），页面做不了，
 所以这里只负责"告诉用户有新版了 + 怎么升"。
 
-判定依据：镜像仓库的 tag 列表（GHCR registry API，匿名可读公开包），
+判定依据：镜像仓库的 tag 列表（registry API，匿名可读公开包），
 与 app_version()（当前运行的版本）做语义化版本比较：
 
-    1. GET https://ghcr.io/token?scope=repository:<owner>/<name>:pull  → 匿名 token
-    2. GET https://ghcr.io/v2/<owner>/<name>/tags/list                  → 全部 tag
-    3. 只保留 x.y.z 形式的 tag（`0.5`、`latest`、commit sha 这类不参与比较）
-    4. 取最大值与当前版本比较
+    1. Docker Hub: GET https://registry.hub.docker.com/v2/<name>/tags/list  → 全部 tag
+       GHCR:       GET https://ghcr.io/v2/<owner>/<name>/tags/list           → 全部 tag
+    2. 只保留 x.y.z 形式的 tag（`0.5`、`latest`、commit sha 这类不参与比较）
+    3. 取最大值与当前版本比较
 
 为什么不用 GitHub Releases：本项目历史上只打 tag 不发 release，
 `/releases/latest` 返回 404；tag 才是权威的"镜像有没有新版"。
@@ -144,7 +144,7 @@ class ProjectUpdateChecker:
         return result
 
     def _registry_token(self, registry: str, repository: str, timeout: float) -> str:
-        """GHCR 匿名 token（公开包不需要凭据）。其它 registry 直接返回空串。"""
+        """GHCR 匿名 token（公开包不需要凭据）。Docker Hub 公开仓库匿名可读。"""
         if registry != "ghcr.io":
             return ""
         data = _http_json(
@@ -211,11 +211,30 @@ class _Budget:
 
 
 def _split_image(image: str) -> tuple[str, str]:
-    """ghcr.io/owner/name → ("ghcr.io", "owner/name")。"""
+    """镜像地址 → (registry, repository)。
+
+    支持两种格式：
+    - GHCR:   ghcr.io/owner/name → ("ghcr.io", "owner/name")
+    - Docker Hub: owner/name → ("registry.hub.docker.com", "owner/name")
+    - Docker Hub (显式): docker.io/owner/name → ("registry.hub.docker.com", "owner/name")
+    """
     parts = [p for p in (image or "").split("/") if p]
-    if len(parts) < 3:
-        raise ValueError(f"镜像地址不合法（需要 registry/owner/name）: {image}")
-    return parts[0], "/".join(parts[1:])
+    if len(parts) >= 3:
+        # registry/owner/name 格式
+        registry = parts[0]
+        repository = "/".join(parts[1:])
+    elif len(parts) == 2:
+        # owner/name 格式（Docker Hub 默认）
+        registry = "registry.hub.docker.com"
+        repository = "/".join(parts)
+    else:
+        raise ValueError(
+            f"镜像地址不合法（需要 owner/name 或 registry/owner/name）: {image}"
+        )
+    # docker.io 的 registry API 实际在 registry.hub.docker.com
+    if registry == "docker.io":
+        registry = "registry.hub.docker.com"
+    return registry, repository
 
 
 def _next_link(link_header: str) -> str:
