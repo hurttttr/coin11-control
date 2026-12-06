@@ -58,6 +58,61 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
+      # ---------- 推送前预检 ----------
+      # 迁移到 Docker Hub 后，push 失败几乎都发生在凭据层：
+      #   1) secrets.DOCKERHUB_USERNAME / DOCKERHUB_TOKEN 未配置或为空
+      #   2) Access Token 只勾了 Read —— docker login 能过，push 被 denied
+      #   3) 用户名填成注册邮箱，或与 token 所属账号不一致（push 到别人的命名空间）
+      # 与其等 90 分钟构建完才发现凭据有问题，不如先推一个几 MB 的探针镜像，
+      # 把确定性失败提前到第 1 分钟，并直接给出可操作的修复提示。
+      - name: "Preflight: verify Docker Hub credentials"
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${DOCKERHUB_USERNAME:-}" ] || [ -z "${DOCKERHUB_TOKEN:-}" ]; then
+            echo "::error title=Docker Hub secrets missing::"
+            echo "DOCKERHUB_USERNAME / DOCKERHUB_TOKEN 未配置或为空，push 无法进行。"
+            echo "请到 GitHub 仓库 Settings → Secrets and variables → Actions 检查："
+            echo "  DOCKERHUB_USERNAME = Docker Hub 用户名（不是注册邮箱）"
+            echo "  DOCKERHUB_TOKEN   = Docker Hub → Account Settings → Personal access tokens"
+            echo "                     新建 token，权限必须勾选 Read & Write"
+            exit 1
+          fi
+
+          PROBE_TAG="ci-preflight-$(echo "${GITHUB_SHA}" | cut -c1-8)"
+          docker build -q --pull -t "${DOCKER_IMAGE}:${PROBE_TAG}" -f- . <<'EOF'
+          FROM alpine:3.20
+          EOF
+
+          if ! docker push "${DOCKER_IMAGE}:${PROBE_TAG}" 2>&1 | tee /tmp/probe-push.log; then
+            if grep -qi "denied" /tmp/probe-push.log; then
+              echo "::error title=push denied::"
+              echo "探针镜像被 Docker Hub 拒绝（denied）。常见原因："
+              echo "  a) Access Token 是只读的 —— 重建 token 并勾选 Read & Write"
+              echo "  b) DOCKERHUB_USERNAME 与 token 所属账号不一致（push 到了别人的命名空间）"
+              echo "  c) 目标仓库属于某个 Organization，而该 token 没有组织写权限"
+            fi
+            echo "---- docker push 原始错误 ----"
+            tail -n 20 /tmp/probe-push.log
+            exit 1
+          fi
+          echo "::notice title=Preflight ok::Docker Hub 登录 / 命名空间 / push 权限全部验证通过"
+
+          # 探针 tag 是临时产物，推完即删（Docker Hub API 直接接受 PAT 作为 JWT）
+          HTTP=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE \
+            -H "Authorization: JWT ${DOCKERHUB_TOKEN}" \
+            "https://hub.docker.com/v2/repositories/${DOCKERHUB_USERNAME}/coin11-control/tags/${PROBE_TAG}" \
+            || true)
+          if [ "${HTTP}" = "204" ] || [ "${HTTP}" = "200" ]; then
+            echo "probe tag 已清理"
+          else
+            echo "::warning::探针 tag 清理失败（HTTP ${HTTP}），不影响发布，可稍后手动删除 ${PROBE_TAG}"
+          fi
+
       - name: Docker metadata
         id: meta
         uses: docker/metadata-action@v5
@@ -85,3 +140,32 @@ jobs:
           # 否则每次打 tag 都是冷构建，用户端得全量重下。
           cache-from: type=gha,scope=coin11
           cache-to: type=gha,mode=max,scope=coin11
+
+      # ---------- 推送后核对 ----------
+      # build-push-action 偶尔会在上传末尾 / manifest 阶段因 Docker Hub
+      # 瞬时 5xx 失败（此时大部分层其实已传完）。逐个 tag 查 Docker Hub API，
+      # 缺失即显式报错，避免「本地构建成功但用户 pull 不到」的静默故障。
+      # 真遇到这种瞬时失败：重跑本 workflow 即可，gha cache 命中，只补传缺失层。
+      - name: Verify pushed tags on Docker Hub
+        shell: bash
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          IFS=',' read -ra TAGS <<< "${{ steps.meta.outputs.tags }}"
+          for tag in "${TAGS[@]}"; do
+            [ -n "${tag}" ] || continue
+            repo_with_tag="${tag#docker.io/}"        # hurttttr/coin11-control:tag
+            repo="${repo_with_tag%:*}"
+            short="${repo_with_tag##*:}"
+            HTTP=$(curl -s -o /dev/null -w "%{http_code}" \
+              -H "Authorization: JWT ${DOCKERHUB_TOKEN}" \
+              "https://hub.docker.com/v2/repositories/${repo}/tags/${short}" || true)
+            if [ "${HTTP}" != "200" ]; then
+              echo "::error title=tag missing on Docker Hub::${tag} 未出现在 Docker Hub（HTTP ${HTTP}）"
+              echo "层可能已上传但 manifest 失败：重跑本 workflow 即可续传（gha cache 命中，只补传缺失层）"
+              exit 1
+            fi
+            echo "ok: ${tag}"
+          done
+          echo "::notice title=Push verified::全部 tag 已确认存在于 Docker Hub"
