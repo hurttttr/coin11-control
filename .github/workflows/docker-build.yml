@@ -142,16 +142,26 @@ jobs:
           else
             delete_tag() {
               local tag="$1"
-              local http
-              http=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE \
+              local http body
+              body=$(mktemp)
+              http=$(curl -s -o "${body}" -w "%{http_code}" -X DELETE \
                 -H "Authorization: Bearer ${HUB_TOKEN}" \
                 "https://hub.docker.com/v2/repositories/${DOCKERHUB_USERNAME}/coin11-control/tags/${tag}" \
                 || true)
+              if [ "${http}" != "204" ] && [ "${http}" != "200" ]; then
+                # Docker Hub 新版 namespace 作用域端点；旧路径对某些 PAT 返回 403
+                http=$(curl -s -o "${body}" -w "%{http_code}" -X DELETE \
+                  -H "Authorization: Bearer ${HUB_TOKEN}" \
+                  "https://hub.docker.com/v2/namespaces/${DOCKERHUB_USERNAME}/repositories/coin11-control/tags/${tag}" \
+                  || true)
+              fi
               if [ "${http}" = "204" ] || [ "${http}" = "200" ]; then
                 echo "已清理 ci tag: ${tag}"
               else
                 echo "::warning::ci tag 清理失败（HTTP ${http}）: ${tag}"
+                echo "响应体: $(head -c 300 "${body}")"
               fi
+              rm -f "${body}"
             }
 
             delete_tag "${PROBE_TAG}"
