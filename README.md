@@ -4,7 +4,7 @@
 
 **多设备安卓自动化任务控制平台**
 
-[![Version](https://img.shields.io/badge/版本-v0.6.0-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
+[![Version](https://img.shields.io/badge/版本-v0.6.1-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white)]()
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white)]()
 [![Vue 3](https://img.shields.io/badge/Frontend-Vue_3-4FC08D?style=flat-square&logo=vue.js&logoColor=white)]()
@@ -500,6 +500,22 @@ ADB 连接直接失败（样例见 `docker-compose.yml` 注释）。
 <summary><strong>0.6.x — 网络与加速设置 / 平台镜像版本提示</strong></summary>
 
 <details open>
+<summary><strong>v0.6.1 (2026-12-06)</strong> — 🐳 平台镜像托管迁移到 Docker Hub</summary>
+
+**🐳 Docker：**
+
+- 平台镜像从 GHCR 迁移到 **Docker Hub**（`hurttttr/coin11-control`），`docker-compose.yml` / README 里的镜像地址同步更新。
+- 默认分支构建现在也会发布 `latest` tag，`docker compose pull` 直接可用；版本检查同时兼容 Docker Hub 与 GHCR registry API。
+
+**🐛 修复：**
+
+- 依赖安装的失败冷却哨兵在刚启动的 CI runner 上会把首次安装误判为「冷却期内刚失败过」，导致打包闸门偶发失败。
+- 推送前预检改用 Docker Hub 官方 token 交换流程：先用 PAT 换取短期 bearer token，探针 tag 推完即删，并顺带清理历史 `ci-preflight-*` tag。
+- 推后 tag 校验改为逐个检查 `metadata-action` 输出的全部 tag（此前只检查了第一个）。
+
+</details>
+
+<details>
 <summary><strong>v0.6.0 (2026-12-05)</strong> — 🎛 设置页重构：代理 / GitHub 加速 / pip 加速，平台镜像新版提示</summary>
 
 **✨ 新功能：**

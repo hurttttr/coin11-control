@@ -92,11 +92,19 @@ jobs:
           GH_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
             -H "Authorization: Bearer ${DOCKERHUB_TOKEN}" \
             https://api.github.com/user || true)
-          DH_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
-            -H "Authorization: JWT ${DOCKERHUB_TOKEN}" \
-            https://hub.docker.com/v2/user/ || true)
           echo "diagnostic: github_api_status=${GH_CODE} (200 表示这个值看起来是 GitHub PAT，不是 Docker Hub token)"
-          echo "diagnostic: dockerhub_api_status=${DH_CODE} (200 表示 Docker Hub 接受这个 token)"
+
+          # Docker Hub API 不接受把 PAT 直接当 JWT 用。先用 PAT 换短期 bearer token，
+          # 后面删探针 tag / 校验 tag 都要用它。
+          HUB_TOKEN=$(curl -sS -X POST \
+            -H "Content-Type: application/json" \
+            -d "{\"identifier\":\"${DOCKERHUB_USERNAME}\",\"secret\":\"${DOCKERHUB_TOKEN}\"}" \
+            https://hub.docker.com/v2/auth/token | jq -r '.access_token // empty' || true)
+          if [ -n "${HUB_TOKEN}" ]; then
+            echo "diagnostic: dockerhub_api_token=ok"
+          else
+            echo "::warning::无法换取 Docker Hub API bearer token，探针 tag 将需要手动清理"
+          fi
 
           if ! printf '%s' "${DOCKERHUB_TOKEN}" | docker login -u "${DOCKERHUB_USERNAME}" --password-stdin; then
             echo "::error title=Docker Hub login failed::"
@@ -127,15 +135,36 @@ jobs:
           fi
           echo "::notice title=Preflight ok::Docker Hub 登录 / 命名空间 / push 权限全部验证通过"
 
-          # 探针 tag 是临时产物，推完即删（Docker Hub API 直接接受 PAT 作为 JWT）
-          HTTP=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE \
-            -H "Authorization: JWT ${DOCKERHUB_TOKEN}" \
-            "https://hub.docker.com/v2/repositories/${DOCKERHUB_USERNAME}/coin11-control/tags/${PROBE_TAG}" \
-            || true)
-          if [ "${HTTP}" = "204" ] || [ "${HTTP}" = "200" ]; then
-            echo "probe tag 已清理"
+          # 探针 tag 是临时产物，推完即删。顺带扫掉历史遗留的 ci-preflight-* tag。
+          # 删 tag 必须用 /v2/auth/token 换来的 bearer token，直接塞 PAT 会 401。
+          if [ -z "${HUB_TOKEN}" ]; then
+            echo "::warning::探针 tag ${PROBE_TAG} 及历史 ci-preflight-* tag 需手动清理"
           else
-            echo "::warning::探针 tag 清理失败（HTTP ${HTTP}），不影响发布，可稍后手动删除 ${PROBE_TAG}"
+            delete_tag() {
+              local tag="$1"
+              local http
+              http=$(curl -s -o /dev/null -w "%{http_code}" -X DELETE \
+                -H "Authorization: Bearer ${HUB_TOKEN}" \
+                "https://hub.docker.com/v2/repositories/${DOCKERHUB_USERNAME}/coin11-control/tags/${tag}" \
+                || true)
+              if [ "${http}" = "204" ] || [ "${http}" = "200" ]; then
+                echo "已清理 ci tag: ${tag}"
+              else
+                echo "::warning::ci tag 清理失败（HTTP ${http}）: ${tag}"
+              fi
+            }
+
+            delete_tag "${PROBE_TAG}"
+            # 历史遗留的探针 tag（分页取 100 个，足够覆盖每次一个 tag 的积累速度）
+            OLD_TAGS=$(curl -sS -H "Authorization: Bearer ${HUB_TOKEN}" \
+              "https://hub.docker.com/v2/repositories/${DOCKERHUB_USERNAME}/coin11-control/tags?page_size=100" \
+              | jq -r '.results[]?.name | select(startswith("ci-preflight-"))' 2>/dev/null || true)
+            for old in ${OLD_TAGS}; do
+              if [ "${old}" = "${PROBE_TAG}" ]; then
+                continue
+              fi
+              delete_tag "${old}"
+            done
           fi
 
       - name: Docker metadata
@@ -177,9 +206,20 @@ jobs:
       - name: Verify pushed tags on Docker Hub
         shell: bash
         env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           set -euo pipefail
+          # 和清理步骤一样，用 PAT 换短期 bearer token（私有仓库也必须带鉴权）
+          HUB_TOKEN=$(curl -sS -X POST \
+            -H "Content-Type: application/json" \
+            -d "{\"identifier\":\"${DOCKERHUB_USERNAME}\",\"secret\":\"${DOCKERHUB_TOKEN}\"}" \
+            https://hub.docker.com/v2/auth/token | jq -r '.access_token // empty' || true)
+          AUTH_ARGS=()
+          if [ -n "${HUB_TOKEN}" ]; then
+            AUTH_ARGS=(-H "Authorization: Bearer ${HUB_TOKEN}")
+          fi
+
           # metadata-action 的 tags 输出是换行分隔，不是逗号分隔。
           # 之前用 IFS=',' read 只读到了第一行，第二个 tag 根本没被校验。
           while IFS= read -r tag; do
@@ -188,7 +228,7 @@ jobs:
             repo="${repo_with_tag%:*}"
             short="${repo_with_tag##*:}"
             HTTP=$(curl -s -o /dev/null -w "%{http_code}" \
-              -H "Authorization: JWT ${DOCKERHUB_TOKEN}" \
+              "${AUTH_ARGS[@]}" \
               "https://hub.docker.com/v2/repositories/${repo}/tags/${short}" || true)
             if [ "${HTTP}" != "200" ]; then
               echo "::error title=tag missing on Docker Hub::${tag} 未出现在 Docker Hub（HTTP ${HTTP}）"
