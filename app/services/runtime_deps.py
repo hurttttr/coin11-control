@@ -117,7 +117,10 @@ class RuntimeDependencyManager:
         self._ready_cached = False
         # 依赖是否由解释器/镜像自带（此时不注入 py-deps 的 PYTHONPATH）
         self._use_builtin = False
-        self._last_failure_at = 0.0
+        # 用 -inf 而不是 0.0：time.monotonic() 是「开机以来的秒数」，
+        # 在刚启动的 CI runner 上可能还不到 _FAILURE_COOLDOWN（30s），
+        # 用 0.0 当「从未失败」哨兵会让首次安装被误判成冷却期内而直接失败。
+        self._last_failure_at = float("-inf")
         self._last_extra_warning = ""
 
     # ---------- 路径 ----------

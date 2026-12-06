@@ -159,6 +159,34 @@ async def test_requirement_change_forces_reinstall(manager, monkeypatch):
     assert manager.snapshot()["status"] == "ready"
 
 
+async def test_fresh_manager_not_blocked_by_cooldown(manager, monkeypatch):
+    """回归：CI runner 刚开机时 time.monotonic() 很小，不能把 0.0 当「从未失败」。
+
+    把冷却窗口放大到几乎无限，若哨兵仍是 0.0，首次安装就会被误判为冷却期内
+    而直接返回 False；正确实现用 -inf，首次安装照常进行。
+    """
+    monkeypatch.setattr("app.services.runtime_deps._FAILURE_COOLDOWN", 10**9)
+
+    calls = {"n": 0}
+
+    async def fake_probe(**_kwargs):
+        calls["n"] += 1
+        return ["torch"] if calls["n"] == 1 else []
+
+    async def fake_pip(args):
+        return 0
+
+    async def fake_ensure_pip():
+        return None
+
+    monkeypatch.setattr(manager, "probe", fake_probe)
+    monkeypatch.setattr(manager, "_run_pip", fake_pip)
+    monkeypatch.setattr(manager, "_ensure_pip", fake_ensure_pip)
+
+    assert await manager.ensure() is True
+    assert manager.snapshot()["status"] == "ready"
+
+
 async def test_pip_failure_and_cooldown(manager, monkeypatch):
     """pip 失败 → ensure 返回 False（任务应失败），冷却期内不重复下载"""
 
