@@ -41,7 +41,6 @@ jobs:
     needs: test                  # 测试不过不发布镜像
     permissions:
       contents: read
-      packages: write
 
     steps:
       - name: Checkout
@@ -52,18 +51,14 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@v3
 
-      - name: Log in to Docker Hub
-        uses: docker/login-action@v3
-        with:
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
-
       # ---------- 推送前预检 ----------
       # 迁移到 Docker Hub 后，push 失败几乎都发生在凭据层：
       #   1) secrets.DOCKERHUB_USERNAME / DOCKERHUB_TOKEN 未配置或为空
-      #   2) Access Token 只勾了 Read —— docker login 能过，push 被 denied
-      #   3) 用户名填成注册邮箱，或与 token 所属账号不一致（push 到别人的命名空间）
-      # 与其等 90 分钟构建完才发现凭据有问题，不如先推一个几 MB 的探针镜像，
+      #   2) 用户名填成注册邮箱，或与 token 所属账号不一致（push 到别人的命名空间）
+      #   3) 把 GitHub PAT 当成 Docker Hub Access Token 填进来了
+      #   4) Access Token 只勾了 Read —— docker login 能过，push 被 denied
+      # 之前把预检放在 docker/login-action 之后，登录失败时根本跑不到，等于白加。
+      # 这里改成：先做不泄露 secret 的诊断 → docker login → 推几 MB 探针镜像，
       # 把确定性失败提前到第 1 分钟，并直接给出可操作的修复提示。
       - name: "Preflight: verify Docker Hub credentials"
         shell: bash
@@ -80,6 +75,32 @@ jobs:
             echo "  DOCKERHUB_USERNAME = Docker Hub 用户名（不是注册邮箱）"
             echo "  DOCKERHUB_TOKEN   = Docker Hub → Account Settings → Personal access tokens"
             echo "                     新建 token，权限必须勾选 Read & Write"
+            exit 1
+          fi
+
+          # 不打印 secret 本身，只打印能判定的布尔结果，避免日志泄露。
+          if [ "${DOCKERHUB_USERNAME}" = "hurttttr" ]; then
+            echo "diagnostic: username matches expected namespace (hurttttr)"
+          else
+            echo "::warning::DOCKERHUB_USERNAME 不是 hurttttr；README / compose 默认镜像用的是 hurttttr/coin11-control"
+          fi
+
+          GH_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: Bearer ${DOCKERHUB_TOKEN}" \
+            https://api.github.com/user || true)
+          DH_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
+            -H "Authorization: JWT ${DOCKERHUB_TOKEN}" \
+            https://hub.docker.com/v2/user/ || true)
+          echo "diagnostic: github_api_status=${GH_CODE} (200 表示这个值看起来是 GitHub PAT，不是 Docker Hub token)"
+          echo "diagnostic: dockerhub_api_status=${DH_CODE} (200 表示 Docker Hub 接受这个 token)"
+
+          if ! printf '%s' "${DOCKERHUB_TOKEN}" | docker login -u "${DOCKERHUB_USERNAME}" --password-stdin; then
+            echo "::error title=Docker Hub login failed::"
+            echo "docker login 被拒绝。请检查："
+            echo "  a) DOCKERHUB_USERNAME = Docker Hub 用户名（不是注册邮箱），本项目应为 hurttttr"
+            echo "  b) DOCKERHUB_TOKEN = Docker Hub → Account Settings → Personal access tokens"
+            echo "     新建 token，权限必须勾选 Read & Write"
+            echo "  c) 不要把 GitHub PAT 填到 DOCKERHUB_TOKEN"
             exit 1
           fi
 
