@@ -116,8 +116,8 @@ jobs:
             exit 1
           fi
 
-          # 固定 tag：每次覆盖推送，不再按 commit 生成新 tag。
-          # 这样预检只需要 Read/Write 权限，不依赖 Docker Hub 的 Delete scope。
+          # 固定探针 tag：每次覆盖推送，不按 commit 生成新 tag。
+          # 推完由后面的 Prune 步骤用 PAT 的 Delete scope 删掉，不留中间产物。
           PROBE_TAG="ci-preflight"
           docker build -q --pull -t "${DOCKER_IMAGE}:${PROBE_TAG}" -f- . <<'EOF'
           FROM alpine:3.20
@@ -137,22 +137,21 @@ jobs:
           fi
           echo "::notice title=Preflight ok::Docker Hub 登录 / 命名空间 / push 权限全部验证通过"
 
-          # 探针 tag 固定为 ci-preflight，每次覆盖推送，不再产生 ci-preflight-<sha>。
-          # 旧版按 commit 生成的 ci-preflight-* 只会留在历史发布里，可在 Docker Hub 手动删除；
-          # 自动删除需要 PAT 带 Delete scope，本项目只需要 Read/Write，故不再依赖它。
+          # 探针 tag 固定为 ci-preflight，推完由 Prune 步骤删除；
+          # 历史遗留的 ci-preflight-<sha> / master / short-sha 也由同一步骤一起清掉。
 
       - name: Docker metadata
         id: meta
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.DOCKER_IMAGE }}
+          # 只发布「语义化版本 + latest」：
+          # - 打 git tag 时：0.6.1 / 0.6 / latest
+          # - 默认分支手动跑：只有 latest（compose 默认拉它）
+          # 不再生成 master / short-sha tag —— 那些是打包中间产物，不是可发布版本。
           tags: |
-            type=ref,event=branch
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
-            type=sha,prefix=,suffix=,format=short
-            # flavor.latest=auto 只在 semver/tag 事件生成 latest；
-            # compose 默认拉 :latest，所以默认分支手动跑也要带上它。
             type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push
@@ -213,17 +212,59 @@ jobs:
           done <<< "${{ steps.meta.outputs.tags }}"
           echo "::notice title=Push verified::全部 tag 已确认存在于 Docker Hub"
 
+      # ---------- 清理中间产物 ----------
+      # 只保留：latest + 语义化版本 tag（x.y.z / x.y）。
+      # master、short-sha、ci-preflight 等一律删掉，避免 Docker Hub 越堆越乱。
+      # 用 PAT 的 Delete scope 换取 bearer token 后调用 Hub API；清理失败只警告，不影响发布。
+      - name: Prune non-release Docker Hub tags
+        if: always()
+        shell: bash
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          set -uo pipefail
+          HUB_TOKEN=$(curl -sS -X POST \
+            -H "Content-Type: application/json" \
+            -d "{\"identifier\":\"${DOCKERHUB_USERNAME}\",\"secret\":\"${DOCKERHUB_TOKEN}\"}" \
+            https://hub.docker.com/v2/auth/token | jq -r '.access_token // empty' || true)
+          if [ -z "${HUB_TOKEN}" ]; then
+            echo "::warning::无法换取 Docker Hub API token，跳过 tag 清理"
+            exit 0
+          fi
+
+          REPO="${DOCKERHUB_USERNAME}/coin11-control"
+          TAGS=$(curl -sS -H "Authorization: Bearer ${HUB_TOKEN}" \
+            "https://hub.docker.com/v2/repositories/${REPO}/tags?page_size=100" \
+            | jq -r '.results[]?.name' 2>/dev/null || true)
+          for tag in ${TAGS}; do
+            # 发布产物：latest 与 x.y.z / x.y；其余都是打包中间产物
+            if [ "${tag}" = "latest" ] || [[ "${tag}" =~ ^[0-9]+\.[0-9]+(\.[0-9]+)?$ ]]; then
+              continue
+            fi
+            BODY=$(mktemp)
+            HTTP=$(curl -s -o "${BODY}" -w "%{http_code}" -X DELETE \
+              -H "Authorization: Bearer ${HUB_TOKEN}" \
+              "https://hub.docker.com/v2/repositories/${REPO}/tags/${tag}" || true)
+            if [ "${HTTP}" = "204" ] || [ "${HTTP}" = "200" ]; then
+              echo "已清理中间产物 tag: ${tag}"
+            else
+              echo "::warning::清理 tag 失败（HTTP ${HTTP}）: ${tag} - $(head -c 200 "${BODY}")"
+            fi
+            rm -f "${BODY}"
+          done
+
       # Docker Hub 的 Overview 不是从 GitHub 自动同步的，显式用 PAT 写进去。
-      # 用精简的 DOCKERHUB.md 而不是 README.md：后者超过 Hub 的 25 KB 上限会被截断。
-      # 该 action 要求 PAT 具备 read/write/delete 权限。
+      # README 已精简到 10 KB，直接同步即可；该 action 要求 PAT 具备 read/write/delete 权限。
       - name: Update Docker Hub overview
         uses: peter-evans/dockerhub-description@v5
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
           repository: ${{ secrets.DOCKERHUB_USERNAME }}/coin11-control
-          readme-filepath: ./DOCKERHUB.md
-          short-description: Android 设备自动化控制平台，预装签到脚本依赖的 Docker 镜像
+          readme-filepath: ./README.md
+          short-description: 基于 coin11-tb 的 Android 设备自动化控制平台，预装脚本依赖的 Docker 镜像
+          enable-url-completion: true
 
   # ---------- GitHub Release ----------
   # 镜像推送成功后，从 CHANGELOG.md 提取该 tag 的变更说明创建 Release。
