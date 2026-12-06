@@ -83,6 +83,10 @@ jobs:
             echo "diagnostic: username matches expected namespace (hurttttr)"
           else
             echo "::warning::DOCKERHUB_USERNAME 不是 hurttttr；README / compose 默认镜像用的是 hurttttr/coin11-control"
+            echo "diagnostic: username length=${#DOCKERHUB_USERNAME}"
+            if [[ "${DOCKERHUB_USERNAME}" == *"@"* ]]; then
+              echo "::warning::DOCKERHUB_USERNAME 看起来像邮箱；请填 Docker Hub 用户名，不是注册邮箱"
+            fi
           fi
 
           GH_CODE=$(curl -s -o /dev/null -w "%{http_code}" \
@@ -173,8 +177,9 @@ jobs:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
         run: |
           set -euo pipefail
-          IFS=',' read -ra TAGS <<< "${{ steps.meta.outputs.tags }}"
-          for tag in "${TAGS[@]}"; do
+          # metadata-action 的 tags 输出是换行分隔，不是逗号分隔。
+          # 之前用 IFS=',' read 只读到了第一行，第二个 tag 根本没被校验。
+          while IFS= read -r tag; do
             [ -n "${tag}" ] || continue
             repo_with_tag="${tag#docker.io/}"        # hurttttr/coin11-control:tag
             repo="${repo_with_tag%:*}"
@@ -188,5 +193,5 @@ jobs:
               exit 1
             fi
             echo "ok: ${tag}"
-          done
+          done <<< "${{ steps.meta.outputs.tags }}"
           echo "::notice title=Push verified::全部 tag 已确认存在于 Docker Hub"
