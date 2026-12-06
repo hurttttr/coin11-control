@@ -148,6 +148,9 @@ jobs:
             type=semver,pattern={{version}}
             type=semver,pattern={{major}}.{{minor}}
             type=sha,prefix=,suffix=,format=short
+            # flavor.latest=auto 只在 semver/tag 事件生成 latest；
+            # compose 默认拉 :latest，所以默认分支手动跑也要带上它。
+            type=raw,value=latest,enable={{is_default_branch}}
 
       - name: Build and push
         uses: docker/build-push-action@v6
