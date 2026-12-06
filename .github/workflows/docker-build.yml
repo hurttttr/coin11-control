@@ -225,3 +225,44 @@ jobs:
           readme-filepath: ./DOCKERHUB.md
           short-description: Android 设备自动化控制平台，预装签到脚本依赖的 Docker 镜像
 
+  # ---------- GitHub Release ----------
+  # 镜像推送成功后，从 CHANGELOG.md 提取该 tag 的变更说明创建 Release。
+  # 历史版本（含没有 git tag 的 v0.1.0 / v0.2.1 / v0.3.0）只保留在 CHANGELOG.md，
+  # 这里只负责今后的版本；CHANGELOG 里找不到对应段落时回退到自动生成的 commit 列表。
+  release:
+    runs-on: ubuntu-latest
+    needs: docker
+    if: startsWith(github.ref, 'refs/tags/v')
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract notes for ${{ github.ref_name }}
+        id: notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF_NAME}"
+          awk -v h="## [${TAG}]" '
+            index($0, h) == 1 { found = 1; next }
+            found && /^## \[/ { exit }
+            found { print }
+          ' CHANGELOG.md > release_notes.md
+          if [ -s release_notes.md ]; then
+            echo "has_notes=true" >> "$GITHUB_OUTPUT"
+            echo "extracted changelog section for ${TAG}"
+          else
+            echo "has_notes=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::CHANGELOG.md 中没有 ${TAG} 段落，改用自动生成的 release notes"
+          fi
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          name: ${{ github.ref_name }}
+          body_path: ${{ steps.notes.outputs.has_notes == 'true' && 'release_notes.md' || '' }}
+          generate_release_notes: ${{ steps.notes.outputs.has_notes != 'true' }}
+
