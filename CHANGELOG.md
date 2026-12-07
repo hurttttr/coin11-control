@@ -7,6 +7,30 @@
 
 ---
 
+## [v0.6.2] - 2026-12-07
+
+> ⏭ 自动任务当日去重 · 网络加速与版本检查可达性
+
+### ✨ 新功能
+
+- ⏭ **自动任务当日完成去重** — 脚本今日成功执行后，设备断开重连、甚至后端重启都不会再次自动分配同一个任务；
+  未完成的脚本照常入队，跨天自动恢复。记录按「设备 + 脚本」落盘到 `/app/data/auto_task_history.json`
+  （可用 `AUTO_TASK_HISTORY_FILE` 覆盖），失败 / 超时 / 手动停止的任务不算完成。
+- 🌐 **网络加速预设 + 一键测速** — 设置页新增 GitHub 与 pip 常用镜像预设，点击即可填入并测延迟，
+  也保留自定义地址；支持一次测完全部候选。
+- ⚡ **平台版本检查走 GitHub 加速** — 开启加速后优先读取 GitHub tag API，失败再回退 registry，
+  解决 `<urlopen error timed out>`；系统信息页会显示本次检查的实际来源。
+
+### 🐳 Docker
+
+- 镜像 tag 清理：默认分支构建只产出 `latest`，预检探针固定为 `ci-preflight` 覆盖推送，
+  不再堆积 `master` / commit sha 等中间 tag；Docker Hub Overview 改为从 README 同步。
+
+### 📚 文档
+
+- README 拆分：历史版本说明迁到 `CHANGELOG.md`，部署 / 排障 / 配置说明迁到 `docs/`；
+  README 保留门面与快速开始。今后打 tag 会自动用 CHANGELOG 中对应段落作为 GitHub Release 说明。
+
 ## [v0.6.1] - 2026-12-06
 
 > 🐳 平台镜像托管迁移到 Docker Hub

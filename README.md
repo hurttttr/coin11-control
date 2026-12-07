@@ -4,7 +4,7 @@
 
 **多设备安卓自动化任务控制平台**
 
-[![Version](https://img.shields.io/badge/版本-v0.6.1-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
+[![Version](https://img.shields.io/badge/版本-v0.6.2-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
 [![Docker Pulls](https://img.shields.io/docker/pulls/hurttttr/coin11-control?style=flat-square&logo=docker&logoColor=white)](https://hub.docker.com/r/hurttttr/coin11-control)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
