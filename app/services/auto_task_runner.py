@@ -9,11 +9,15 @@
 
 设备消失 (retain_devices / forget_device) 时从去重集合中移除该 serial，
 使其下次上线时能够重新触发，无需重启后端。
+
+重新触发时还会按 auto_task_history 的「当日完成」记录逐个脚本过滤：
+今日已成功执行过的脚本不再分配，未完成的脚本仍会入队。
 """
 
 import asyncio
 import logging
 
+from app.services.auto_task_history import auto_task_history
 from app.services.auto_task_settings import auto_task_settings
 from app.services.device_manager import device_manager
 from app.services.queue_control import start_device_queue
@@ -79,8 +83,20 @@ async def run_auto_tasks(device_id: str):
     if not tasks:
         logger.info("无自动任务配置，跳过")
         return
-    enqueued = 0
+
+    # 今日已成功执行过的脚本不再分配（设备重连、后端重启同样生效）
+    pending = []
     for script_name in tasks:
+        if auto_task_history.is_completed_today(device_id, script_name):
+            logger.info("今日已完成，跳过自动分配: %s → %s", script_name, device_id)
+            continue
+        pending.append(script_name)
+    if not pending:
+        logger.info("今日自动任务均已完成，无需入队: %s", device_id)
+        return
+
+    enqueued = 0
+    for script_name in pending:
         try:
             await task_engine.enqueue(device_id, script_name)
             enqueued += 1

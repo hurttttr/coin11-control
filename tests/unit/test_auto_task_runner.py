@@ -18,6 +18,7 @@ import asyncio
 
 import pytest
 
+from app.services.auto_task_history import auto_task_history
 from app.services.auto_task_runner import (
     MISS_THRESHOLD,
     AutoTaskWatcher,
@@ -96,6 +97,71 @@ def test_device_reappears_after_disconnect_retriggers(monkeypatch):
     enqueued = [c for c in calls if c[0] == "enqueue"]
     assert len(enqueued) == 2 * len(AUTO_TASKS)
     assert calls.count(("start_stream", SERIAL)) == 0
+
+
+def test_completed_task_not_reassigned_after_reconnect(monkeypatch):
+    """今日已完成的任务：设备重连后不再分配，未完成的脚本仍会入队"""
+    enqueued: list[str] = []
+
+    async def fake_enqueue(device_id, script_name):
+        enqueued.append(script_name)
+        return None
+
+    async def fake_start_queue(device_id, **kwargs):
+        return True
+
+    async def fake_start_stream(serial, callback, fps=None, *, fps_provider=None):
+        pass
+
+    monkeypatch.setattr("app.services.task_engine.task_engine.enqueue", fake_enqueue)
+    monkeypatch.setattr("app.services.task_engine.task_engine.start_queue", fake_start_queue)
+    monkeypatch.setattr("app.services.screen_capture.screen_capture.start_stream", fake_start_stream)
+    monkeypatch.setattr(real_settings, "get_auto_tasks", lambda: AUTO_TASKS)
+    monkeypatch.setattr(real_settings, "has_auto_tasks", lambda: True)
+
+    # 模拟第一个脚本今日已成功完成（真实路径由 task_engine 记录）
+    assert auto_task_history.record_completed(SERIAL, AUTO_TASKS[0])
+
+    asyncio.run(run_auto_tasks(SERIAL))
+    assert enqueued == [AUTO_TASKS[1]]
+
+    # 掉线达到阈值后重连：已完成的脚本仍跳过
+    for _ in range(MISS_THRESHOLD):
+        retain_devices(set())
+    assert not is_triggered(SERIAL)
+    asyncio.run(run_auto_tasks(SERIAL))
+    assert enqueued == [AUTO_TASKS[1], AUTO_TASKS[1]]
+
+
+def test_all_tasks_completed_today_skips_queue(monkeypatch):
+    """今日全部自动任务已完成时：不入队、不启动队列，但保留已触发状态"""
+    enqueued: list[str] = []
+    starts: list[str] = []
+
+    async def fake_enqueue(device_id, script_name):
+        enqueued.append(script_name)
+        return None
+
+    async def fake_start_queue(device_id, **kwargs):
+        starts.append(device_id)
+        return True
+
+    async def fake_start_stream(serial, callback, fps=None, *, fps_provider=None):
+        pass
+
+    monkeypatch.setattr("app.services.task_engine.task_engine.enqueue", fake_enqueue)
+    monkeypatch.setattr("app.services.task_engine.task_engine.start_queue", fake_start_queue)
+    monkeypatch.setattr("app.services.screen_capture.screen_capture.start_stream", fake_start_stream)
+    monkeypatch.setattr(real_settings, "get_auto_tasks", lambda: AUTO_TASKS)
+    monkeypatch.setattr(real_settings, "has_auto_tasks", lambda: True)
+
+    for script in AUTO_TASKS:
+        auto_task_history.record_completed(SERIAL, script)
+
+    asyncio.run(run_auto_tasks(SERIAL))
+    assert enqueued == []
+    assert starts == []
+    assert is_triggered(SERIAL)
 
 
 def test_auto_task_starts_screencast_only_with_viewer(monkeypatch):

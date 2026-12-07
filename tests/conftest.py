@@ -11,6 +11,8 @@
 import os
 import tempfile
 
+import pytest
+
 os.environ["RUNTIME_DEPS_AUTO_INSTALL"] = "0"
 
 # 网络与加速设置：默认写到系统临时目录，避免单测读写工作区里的
@@ -19,3 +21,10 @@ os.environ.setdefault(
     "NETWORK_SETTINGS_FILE",
     os.path.join(tempfile.gettempdir(), f"coin11-test-network-{os.getpid()}.json"),
 )
+
+
+@pytest.fixture(autouse=True)
+def _isolate_auto_task_history(tmp_path, monkeypatch):
+    """每个用例使用独立的当日完成记录文件，避免污染真实配置或互相串数据。"""
+    monkeypatch.setenv("AUTO_TASK_HISTORY_FILE", str(tmp_path / "auto_task_history.json"))
+    yield

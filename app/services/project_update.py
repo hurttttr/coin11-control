@@ -35,7 +35,7 @@ from typing import Any
 
 from app.core.config import get_settings
 from app.core.runtime import app_version
-from app.services.network_settings import normalize_mirror, network_settings
+from app.services.network_settings import network_settings, normalize_mirror
 
 logger = logging.getLogger(__name__)
 

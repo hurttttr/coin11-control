@@ -23,7 +23,6 @@ from app.services import git_ops
 from app.services.network_settings import (
     NetworkSettingsError,
     network_settings,
-    normalize_mirror,
     normalize_pip_index,
 )
 from app.services.project_update import github_repo_from_image, github_tags_url

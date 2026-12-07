@@ -206,6 +206,32 @@ async def test_task_idle_timeout_detects_hang(engine):
     assert any("QUICK_OK" in line for line in t2.log_lines)
 
 
+async def test_success_records_daily_completion(engine):
+    """成功完成的任务记入当日完成记录"""
+    from app.services.auto_task_history import auto_task_history
+
+    DEV = "test-device-history"
+    ok = await engine.enqueue(DEV, "quick.py")
+    engine.task_timeout = None
+    await engine.start_queue(DEV)
+    await _wait_until(lambda: ok.status == "completed", timeout=10.0)
+
+    assert auto_task_history.is_completed_today(DEV, "quick.py")
+
+
+async def test_failure_does_not_record_daily_completion(engine):
+    """超时的任务不算做完，不写当日完成记录"""
+    from app.services.auto_task_history import auto_task_history
+
+    DEV = "test-device-failed-history"
+    failed = await engine.enqueue(DEV, "sleep_forever.py")
+    engine.task_timeout = 0.3
+    await engine.start_queue(DEV)
+    await _wait_until(lambda: failed.status == "failed", timeout=10.0)
+
+    assert not auto_task_history.is_completed_today(DEV, "sleep_forever.py")
+
+
 async def test_rerun_resets_state_and_logs(engine):
     """重跑必须清掉上一轮日志与结束时间。
 

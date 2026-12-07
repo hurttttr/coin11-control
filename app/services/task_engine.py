@@ -18,6 +18,7 @@ from collections.abc import Callable
 from datetime import datetime
 
 from app.core.config import get_settings
+from app.services.auto_task_history import auto_task_history
 from app.services.device_selector_patch import cleanup_launcher, create_launcher_script
 from app.services.runtime_deps import runtime_deps
 
@@ -497,6 +498,8 @@ class TaskEngine:
             returncode = await asyncio.to_thread(process.wait)
             if returncode == 0:
                 task.status = "completed"
+                # 今日成功完成过：自动分配时据此跳过该脚本，避免设备重连后重复执行
+                auto_task_history.record_completed(device_id, task.script_name)
             else:
                 task.status = "failed"
                 task.log_lines.append(f"[系统] 进程退出码: {returncode}")
