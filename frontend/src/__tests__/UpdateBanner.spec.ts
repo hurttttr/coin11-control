@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createRouter, createWebHistory } from 'vue-router'
 import UpdateBanner from '@/components/common/UpdateBanner.vue'
-import { mockApi } from './helpers/mockApi'
+import { defaultRoutes, mockApi } from './helpers/mockApi'
 import type { ProjectUpdateInfo } from '@/types'
 
 const router = createRouter({
@@ -139,6 +139,85 @@ describe('UpdateBanner —— 平台镜像新版提示', () => {
     expect(banners).toHaveLength(2)
     expect(banners[0].classes()).toContain('is-project')
     expect(banners[1].text()).toContain('3 个提交落后')
+    wrapper.unmount()
+  })
+})
+
+describe('UpdateBanner —— 脚本仓库与镜像不兼容', () => {
+  beforeEach(() => {
+    localStorage.clear()
+    setActivePinia(createPinia())
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  function statusWith(overrides: Record<string, unknown>) {
+    const base = defaultRoutes()['GET /api/update/status'] as Record<string, unknown>
+    return { ...base, ...overrides }
+  }
+
+  it('脚本仍依赖 torch 而镜像没有时，显示红色横幅并给出处理入口', async () => {
+    mockApi({
+      'GET /api/update/status': statusWith({
+        script_requires_torch: true,
+        script_incompatible: true,
+      }),
+    })
+    const wrapper = mountBanner()
+    await settle(wrapper)
+
+    const banner = wrapper.find('.update-banner.is-incompatible')
+    expect(banner.exists()).toBe(true)
+    expect(banner.text()).toContain('任务脚本与当前镜像不兼容')
+    expect(banner.text()).toContain('torch')
+    expect(banner.text()).toContain('去处理')
+    wrapper.unmount()
+  })
+
+  it('脚本已去 torch（兼容）时不显示该横幅', async () => {
+    mockApi({
+      'GET /api/update/status': statusWith({
+        script_requires_torch: false,
+        script_incompatible: false,
+      }),
+    })
+    const wrapper = mountBanner()
+    await settle(wrapper)
+    expect(wrapper.find('.update-banner.is-incompatible').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('不兼容优先于"有新版本"，且关闭后本次会话不再提示', async () => {
+    mockApi({
+      'GET /api/update/status': statusWith({
+        script_requires_torch: true,
+        script_incompatible: true,
+      }),
+      'GET /api/update/check': {
+        has_update: true,
+        current_commit: 'aaaaaaaa',
+        latest_commit: 'bbbbbbbb',
+        commits_behind: 3,
+        commit_messages: ['fix: x'],
+        checked_at: '2026-12-05T21:50:00',
+        branch: 'main',
+        repo_url: '',
+        fetch_ok: true,
+        warning: '',
+      },
+    })
+    const wrapper = mountBanner()
+    await settle(wrapper)
+
+    // 只出现不兼容一条，不叠加"有新版本"
+    expect(wrapper.findAll('.update-banner')).toHaveLength(1)
+    expect(wrapper.find('.update-banner').classes()).toContain('is-incompatible')
+
+    await wrapper.find('.is-incompatible .btn-dismiss').trigger('click')
+    await settle(wrapper)
+    expect(wrapper.find('.update-banner.is-incompatible').exists()).toBe(false)
     wrapper.unmount()
   })
 })

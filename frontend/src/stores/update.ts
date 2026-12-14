@@ -93,6 +93,21 @@ export const useUpdateStore = defineStore('update', () => {
     return projectDismissedVersion.value !== info.latest_version
   })
 
+  /**
+   * 脚本仓库与当前镜像不兼容：脚本仍要 torch，而镜像（0.6.3+）已经没有。
+   * 这种组合下任何任务都会 import 失败，必须提示用户换成"无 torch"的仓库并重新克隆。
+   * 只做会话内忽略——没修好之前每次打开都该看见。
+   */
+  const scriptIncompatibleDismissed = ref(false)
+  const scriptIncompatible = computed(() => {
+    if (scriptIncompatibleDismissed.value) return false
+    return status.value?.script_incompatible === true
+  })
+
+  function dismissScriptIncompatible(): void {
+    scriptIncompatibleDismissed.value = true
+  }
+
   // 轮询句柄与请求状态（不需要响应式）
   let pollTimer: ReturnType<typeof setInterval> | null = null
   let pollFailures = 0
@@ -371,6 +386,7 @@ export const useUpdateStore = defineStore('update', () => {
     settingsError.value = null
     projectInfo.value = null
     projectError.value = null
+    scriptIncompatibleDismissed.value = false
   }
 
   return {
@@ -394,12 +410,14 @@ export const useUpdateStore = defineStore('update', () => {
     repoStatus,
     repoError,
     projectHasUpdate,
+    scriptIncompatible,
     // actions
     loadStatus,
     loadSettings,
     checkUpdate,
     checkProject,
     dismissProject,
+    dismissScriptIncompatible,
     startPull,
     reclone,
     resumeJob,

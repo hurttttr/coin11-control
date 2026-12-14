@@ -149,3 +149,82 @@ async def test_pull_update_failure(monkeypatch):
     result = await VersionManager().pull_update()
     assert result["success"] is False
     assert "cannot pull" in result["message"]
+
+
+# ---------- 脚本仓库 / 镜像兼容性（0.6.3 移除 torch 后） ----------
+
+
+def test_script_requires_torch_detects_legacy_utils(tmp_path):
+    """静态读 utils.py：上游旧版含 import torch / easyocr.Reader 判为需要 torch"""
+    from app.services.version_manager import script_requires_torch
+
+    utils = tmp_path / "utils.py"
+    utils.write_text("import torch\n", encoding="utf-8")
+    assert script_requires_torch(str(tmp_path)) is True
+
+    utils.write_text("import easyocr\neasyocr_reader = easyocr.Reader(['ch_sim'])\n", encoding="utf-8")
+    assert script_requires_torch(str(tmp_path)) is True
+
+    utils.write_text("import ddddocr\n", encoding="utf-8")
+    assert script_requires_torch(str(tmp_path)) is False
+
+    # 仓库还没 clone 完 / 文件缺失时不应误报
+    assert script_requires_torch(str(tmp_path / "missing")) is False
+
+
+async def test_get_status_flags_incompatible_script(monkeypatch, tmp_path):
+    """脚本要 torch、镜像没有 torch → script_incompatible=True（前端据此弹横幅）"""
+    from app.core.config import get_settings
+    from app.services import version_manager as vm
+
+    repo = tmp_path / "coin11_tb"
+    repo.mkdir()
+    (repo / "utils.py").write_text("import torch\n", encoding="utf-8")
+    monkeypatch.setenv("COIN11_TB_PATH", str(repo))
+    get_settings.cache_clear()
+
+    async def fake_run_git(repo_path, *args, timeout=30):
+        if args[:1] == ("symbolic-ref",):
+            return ("refs/remotes/origin/main", "", 0)
+        if args == ("rev-parse", "HEAD"):
+            return ("a1b2c3d4", "", 0)
+        if args[:2] == ("remote", "get-url"):
+            return ("https://github.com/czl0325/coin11-tb.git", "", 0)
+        return ("", "", 0)
+
+    monkeypatch.setattr(git_ops, "run_git", fake_run_git)
+    monkeypatch.setattr(git_ops, "is_git_repo", lambda path: True)
+    monkeypatch.setattr(vm, "torch_available", lambda: False)
+
+    status = await vm.VersionManager().get_status()
+    assert status["script_requires_torch"] is True
+    assert status["script_incompatible"] is True
+
+    get_settings.cache_clear()
+
+
+async def test_get_status_compatible_when_no_torch_needed(monkeypatch, tmp_path):
+    """脚本已去 torch（fork 版本）→ 即使镜像没有 torch 也不报不兼容"""
+    from app.core.config import get_settings
+    from app.services import version_manager as vm
+
+    repo = tmp_path / "coin11_tb"
+    repo.mkdir()
+    (repo / "utils.py").write_text("import ddddocr\n", encoding="utf-8")
+    monkeypatch.setenv("COIN11_TB_PATH", str(repo))
+    get_settings.cache_clear()
+
+    async def fake_run_git(repo_path, *args, timeout=30):
+        if args[:1] == ("symbolic-ref",):
+            return ("refs/remotes/origin/main", "", 0)
+        return ("", "", 0)
+
+    monkeypatch.setattr(git_ops, "run_git", fake_run_git)
+    monkeypatch.setattr(git_ops, "is_git_repo", lambda path: True)
+    monkeypatch.setattr(vm, "torch_available", lambda: False)
+
+    status = await vm.VersionManager().get_status()
+    assert status["script_requires_torch"] is False
+    assert status["script_incompatible"] is False
+
+    get_settings.cache_clear()

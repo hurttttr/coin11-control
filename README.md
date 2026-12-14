@@ -4,7 +4,7 @@
 
 **多设备安卓自动化任务控制平台**
 
-[![Version](https://img.shields.io/badge/版本-v0.6.3-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
+[![Version](https://img.shields.io/badge/版本-v0.6.4-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
 [![Docker Pulls](https://img.shields.io/docker/pulls/hurttttr/coin11-control?style=flat-square&logo=docker&logoColor=white)](https://hub.docker.com/r/hurttttr/coin11-control)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -156,6 +156,25 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 完整步骤（自动发现排查、离线部署、依赖预装/按需、pip 加速、网络设置、持久化）见 **[Docker 部署指南](docs/deployment.md)**。
 
 遇到报错？先查 **[问题排查](docs/troubleshooting.md)** —— 收录了 mDNS 不发现、`PermissionError`、`protocol fault`、GitHub 超时、实时画面不刷新等高频问题。
+
+### ⚠️ 0.6.3 起：脚本仓库必须是「无 torch」版本
+
+0.6.3 镜像已移除 `torch` / `easyocr`（脚本 OCR 改用 ddddocr），镜像体积和任务内存都大幅下降。
+但上游 [czl0325/coin11-tb](https://github.com/czl0325/coin11-tb) 的 `utils.py` 仍在模块顶层
+`import torch` —— 在 0.6.3 镜像里用它跑任何任务，都会在 import 阶段报 `ModuleNotFoundError`。
+
+请把脚本仓库指向已改造的版本：[hurttttr/coin11-tb](https://github.com/hurttttr/coin11-tb)
+（已去掉 torch/easyocr，并带一个 workflow 定时同步上游、自动重新应用改造）：
+
+- **页面操作**：「脚本仓库」页把地址改成上面的 fork，然后点「重新克隆」；
+- **或 compose 里指定**（之后 `docker compose up -d`，目录不存在时会自动 clone）：
+
+  ```yaml
+      environment:
+        - COIN11_TB_REPO_URL=https://github.com/hurttttr/coin11-tb.git
+  ```
+
+页面检测到「脚本依赖 torch、而镜像没有 torch」时会弹红色横幅提示，切换并重新克隆后自动消失。
 
 ---
 

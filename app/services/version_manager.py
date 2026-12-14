@@ -7,7 +7,9 @@ git 子进程逻辑统一走 app.services.git_ops（与 repo_manager 共享）�
 本模块只保留"一次性的检查/拉取"能力与仓库元信息。
 """
 
+import importlib.util
 import logging
+import os
 import time
 from datetime import datetime
 
@@ -22,6 +24,29 @@ logger = logging.getLogger(__name__)
 # 仓库状态缓存时长：状态接口会被横幅与版本页同时请求，
 # Windows 上每次要 spawn 5~6 个 git 进程，短 TTL 避免重复开销。
 _STATUS_TTL_SECONDS = 2.0
+
+# 脚本仓库 utils.py 里出现这些标识，说明它来自"尚未移除 torch"的上游版本。
+_TORCH_MARKERS = ("import torch", "easyocr.Reader")
+
+
+def script_requires_torch(repo_path: str) -> bool:
+    """脚本仓库是否仍依赖 torch/easyocr。
+
+    0.6.3 起镜像不再安装 torch，而上游 czl0325/coin11-tb 的 utils.py 仍在模块顶层
+    import torch —— 这种组合下所有任务会在 import 阶段 ModuleNotFoundError。
+    这里只读文件做静态判断，不 import 任何重型模块。
+    """
+    try:
+        with open(os.path.join(repo_path, "utils.py"), encoding="utf-8", errors="ignore") as f:
+            source = f.read()
+    except OSError:
+        return False
+    return any(marker in source for marker in _TORCH_MARKERS)
+
+
+def torch_available() -> bool:
+    """当前运行环境是否装了 torch（旧镜像有、0.6.3+ 没有）。"""
+    return importlib.util.find_spec("torch") is not None
 
 
 class UpdateCheckResult:
@@ -124,6 +149,8 @@ class VersionManager:
         )
         origin_url = await git_ops.get_remote_url(repo) if is_repo else ""
         dirty_text = await git_ops.status_porcelain(repo) if is_repo else ""
+        requires_torch = script_requires_torch(repo) if is_repo else False
+        torch_installed = torch_available()
 
         # 仓库克隆状态由 repo_manager 维护（main.py 启动时注入）
         import app.services.repo_manager as rm
@@ -150,6 +177,10 @@ class VersionManager:
             "repo_status": repo_mgr.status if repo_mgr else "unknown",
             "repo_error": repo_mgr.error_msg if repo_mgr else "",
             "last_checked_at": last.checked_at if last else None,
+            # 脚本仓库与镜像是否匹配：脚本要 torch、镜像却没有 torch → 任务必然失败。
+            # 前端据此弹横幅，引导用户切到"无 torch"的脚本仓库后重新克隆。
+            "script_requires_torch": requires_torch,
+            "script_incompatible": requires_torch and not torch_installed,
         }
         self._status_cache = (now, status)
         return dict(status)

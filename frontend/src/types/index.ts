@@ -93,6 +93,10 @@ export interface UpdateRepoStatus {
   repo_status: string
   repo_error: string
   last_checked_at: string | null
+  /** 脚本仓库 utils.py 仍依赖 torch/easyocr（上游旧版） */
+  script_requires_torch?: boolean
+  /** 脚本要 torch 而当前镜像没有 → 任务会在 import 阶段失败 */
+  script_incompatible?: boolean
 }
 
 /** GET /api/update/settings */

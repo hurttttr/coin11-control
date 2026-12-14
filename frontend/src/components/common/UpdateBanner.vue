@@ -22,6 +22,8 @@ const bannerMode = computed<BannerMode>(() => {
   if (store.dismissed) return ''
   if (store.job.status === 'error') return 'error'
   if (store.job.status === 'success') return 'success'
+  // 不兼容时已有更紧急的独立横幅，别再叠一条"有新版本"
+  if (store.scriptIncompatible) return ''
   if (store.updateInfo.has_update) return 'update'
   return ''
 })
@@ -133,6 +135,33 @@ function handlePull(): void {
       </div>
     </div>
 
+    <!-- ② 脚本仓库与镜像不兼容：脚本仍依赖 torch，而 0.6.3+ 镜像已移除。
+         不处理的话每个任务都会在 import 阶段失败，所以排在"有更新"之前。 -->
+    <div v-if="store.scriptIncompatible" class="update-banner is-incompatible">
+      <div class="update-content">
+        <span class="update-icon">⚠</span>
+        <div class="update-text">
+          <span class="update-title">任务脚本与当前镜像不兼容</span>
+          <span class="update-detail">
+            当前脚本仓库仍依赖 torch / easyocr，而本镜像已移除它们；直接运行任务会在 import 阶段报错。
+            请把脚本仓库切换为「无 torch」的版本（如 hurttttr/coin11-tb）后重新克隆。
+          </span>
+        </div>
+      </div>
+
+      <div class="update-actions">
+        <router-link class="btn-link" to="/updates">去处理</router-link>
+        <button
+          class="btn-dismiss"
+          type="button"
+          aria-label="关闭提示（本次会话）"
+          @click="store.dismissScriptIncompatible()"
+        >
+          ✕
+        </button>
+      </div>
+    </div>
+
     <!-- 仓库初始化状态 -->
     <div v-if="store.repoStatus === 'cloning'" class="repo-status-banner repo-status-cloning">
       <div class="update-content">
@@ -229,6 +258,17 @@ function handlePull(): void {
 .update-banner.is-project {
   background: linear-gradient(135deg, rgba(139, 92, 246, 0.14), rgba(59, 130, 246, 0.1));
   border-bottom-color: rgba(139, 92, 246, 0.35);
+}
+
+/* 脚本仓库与镜像不兼容：任务必然失败，用红色强调 */
+.update-banner.is-incompatible {
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.14), rgba(245, 158, 11, 0.1));
+  border-bottom-color: rgba(239, 68, 68, 0.35);
+}
+
+.is-incompatible .update-icon,
+.is-incompatible .update-title {
+  color: var(--error);
 }
 
 .is-project .update-icon,
