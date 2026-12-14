@@ -7,6 +7,33 @@
 
 ---
 
+## [v0.6.3] - 2026-12-14
+
+> 🧹 移除 torch/easyocr：任务脚本内存与镜像大幅瘦身
+
+### ⚡ 性能与体积
+
+- 🧹 **OCR 改用 ddddocr，移除 easyocr + torch** — 此前 `utils.py` 在模块顶层构造
+  `easyocr.Reader`，任何脚本 `import utils` 都会常驻加载 torch 模型（实测约 540 MB / 56 线程）。
+  现在改为 ddddocr（ONNXRuntime）懒加载，不调用 OCR 的脚本零成本；`easy_ocr` /
+  `find_text_by_easyocr` 保留原函数名，调用方无需改动。
+- 📦 **依赖树瘦身** — `uv.lock` 移除 21 个包（torch、torchvision、scipy、scikit-image 等），
+  镜像不再需要数 GB 的 torch CPU 轮子。
+
+### 🐳 Docker
+
+- 构建流程简化：不再分两步从 `download.pytorch.org` 安装 torch/torchvision，也不再剥离
+  `torch/test` 与 `torch/include`（约 150 MB）。
+- 精简镜像（`--build-arg WITH_SCRIPT_DEPS=0`）的首次按需安装体积同步下降。
+
+### 📚 文档
+
+- 移除 `RUNTIME_DEPS_TORCH_INDEX_URL` 配置项与相关说明。
+
+> ⚠️ 脚本侧改动在 `hurttttr/coin11-tb` 仓库（`utils.py` 去掉 easyocr + 自动同步 workflow）。
+> 若脚本仓库仍指向上游 `czl0325/coin11-tb`，`import utils` 依然会加载 torch，
+> 需要把仓库地址切到 fork 才能拿到瘦身效果。
+
 ## [v0.6.2] - 2026-12-07
 
 > ⏭ 自动任务当日去重 · 网络加速与版本检查可达性

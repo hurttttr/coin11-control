@@ -265,10 +265,8 @@ def test_pip_args_use_target_and_configured_index(manager, monkeypatch):
     assert args[:3] == [sys.executable, "-m", "pip"]
     assert args[args.index("--target") + 1] == manager.lib_dir
     assert "https://mirror.invalid/simple" in args
-    # torch 的 CPU 轮子源始终作为额外源参与解析（PyPI 上的 linux torch 是 CUDA 构建）
-    assert args[args.index("--extra-index-url") + 1] == (
-        "https://download.pytorch.org/whl/cpu"
-    )
+    # 已移除 torch 专用 CPU 源，不再注入 --extra-index-url
+    assert "--extra-index-url" not in args
 
 
 def test_snapshot_shape(manager):

@@ -241,17 +241,18 @@ async def lifespan(app: FastAPI):
     else:
         logger.warning("  [WARN] ADB 未找到 — 设备管理功能将不可用")
 
-    # 脚本依赖策略：默认镜像已预装 torch/easyocr 等（WITH_SCRIPT_DEPS=1）；
+    # 脚本依赖策略：默认镜像已预装 opencv/ddddocr 等（WITH_SCRIPT_DEPS=1）；
     # 精简镜像 / 上游新增依赖时，首次执行任务会按需求文件下载到持久卷。
     # 这里只做一次 find_spec 判断（不 import，不触发任何下载），把"当前到底
     # 需不需要等下载"直接写进启动日志，省得用户猜。
+    # 探测 ddddocr（脚本 OCR 的唯一重型依赖；此前用 torch，现已移除）。
     if not settings.RUNTIME_DEPS_AUTO_INSTALL:
         logger.info("  脚本依赖: 自动下载已关闭（假定镜像已内置依赖）")
-    elif importlib.util.find_spec("torch") is not None:
+    elif importlib.util.find_spec("ddddocr") is not None:
         logger.info("  脚本依赖: 镜像已内置，无需下载")
     else:
         logger.info(
-            "  脚本依赖: 未内置，首次执行任务时下载到 %s（约 1.5 GB）",
+            "  脚本依赖: 未内置，首次执行任务时下载到 %s",
             runtime_deps.deps_root,
         )
 

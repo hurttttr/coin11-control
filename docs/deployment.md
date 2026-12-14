@@ -126,8 +126,9 @@ curl "http://127.0.0.1:8000/api/deps"                   # 状态 + 最近 50 条
 > （逗号分隔，相对项目根目录或绝对路径，如 `coin11_tb/requirements.txt`）即可自动一并安装，
 > 无需重建镜像。
 
-torch 走 `download.pytorch.org` 的 CPU 轮子（PyPI 上的 linux `torch` 是 CUDA 构建，会连带
-`nvidia-*` 多占 ~2 GB），构建期与运行期都是如此，可用 `RUNTIME_DEPS_TORCH_INDEX_URL` 换源。
+> 脚本的 OCR 统一用 ddddocr（ONNXRuntime），已移除 easyocr + torch：此前 `import utils`
+> 会在模块加载时常驻 torch 模型（约 540 MB 内存 / 56 线程），现在改为懒加载，且镜像不再
+> 需要体积巨大的 torch CPU 轮子。
 
 ## pip 加速
 

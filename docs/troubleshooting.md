@@ -13,7 +13,10 @@
 4. ARM 架构 NAS 用不了自动发现：镜像会回退到 Debian adb（无 mDNS 后端），只能手输 IP 连接，
    详见 [Docker 部署 → 方式一](deployment.md#方式一nas--linux) 末尾。
 
-## `PermissionError: '/root/.EasyOCR/model'`
+## `PermissionError: '/root/.EasyOCR/model'`（仅 v0.5.2 之前的老镜像）
+
+> 该错误源于 easyocr；脚本已改用 ddddocr 并移除 easyocr + torch，新镜像不再出现此问题。
+> 下面仅对仍在使用老镜像（≤ v0.5.1）的部署有意义。
 
 任务日志里出现 `import utils` 直接失败、堆栈指向 `easyocr.Reader` 与 `/root/.EasyOCR`，
 说明进程是以非 root 身份跑的（0.4.4 起入口脚本会降权到 `app`），但 `HOME` 还指向 root 的家目录。

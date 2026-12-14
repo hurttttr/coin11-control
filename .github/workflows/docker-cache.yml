@@ -16,7 +16,6 @@ on:
       - "Dockerfile"
       - "requirements.txt"
       - "requirements-coin11tb-docker.txt"
-      - "requirements-torch-cpu.txt"
       - "docker-entrypoint.sh"
       - "frontend/package.json"
       - "frontend/package-lock.json"

@@ -30,7 +30,7 @@ ENV WS_AUTH_TOKEN=${WS_AUTH_TOKEN}
 # 系统依赖:
 #   git                          -> repo_manager 运行时 clone/更新 coin11-tb 上游仓库
 #   curl                         -> 构建期下载官方 platform-tools（见下）
-#   libglib2.0-0/libgomp1        -> tesseract / torch 运行时系统库
+#   libglib2.0-0/libgomp1        -> tesseract 运行时系统库
 #   tesseract-ocr                -> pytesseract 只是 Python 包装层，OCR 需要这个二进制
 #
 # 刻意不装 libgl1：opencv 用的是 headless wheel（见 pyproject coin11tb 组），不需要 GL。
@@ -100,20 +100,19 @@ RUN pip install --no-cache-dir -r requirements.txt
 # ---- coin11-tb 脚本运行时依赖 ----
 # coin11_tb/ 目录由 repo_manager 在运行时 clone（被 .gitignore 忽略，构建时不存在），
 # 因此无法在构建期 COPY 它的 requirements.txt，这里用 requirements-coin11tb-docker.txt
-#（由 pyproject.toml 的 coin11tb 依赖组经 uv export 生成，torch 除外）。
+#（由 pyproject.toml 的 coin11tb 依赖组经 uv export 生成）。
 #
 # ⚠️ 这些依赖是【必需】的，不是可选项：
-#    coin11_tb/utils.py 在模块顶层 import cv2/numpy/ddddocr/torch/easyocr/PIL/uiautomator2，
-#    且在 import 期就构造 easyocr.Reader(['ch_sim','en'])；
-#    全部 14 个任务脚本 + launcher 都 import utils。
+#    coin11_tb/utils.py 在模块顶层 import cv2/numpy/ddddocr/PIL/uiautomator2，
+#    全部任务脚本 + launcher 都 import utils。
 #    少装任何一个 → 容器内所有脚本在 import 阶段就 ImportError，任务 100% 失败。
+#    OCR 走 ddddocr（ONNXRuntime，懒加载）；已移除 easyocr+torch，不再有
+#    import 期加载 ~540MB 模型 / 56 线程的问题。
 #
 # 默认【预装进镜像】（WITH_SCRIPT_DEPS=1）。判断依据是实测总成本：
-#   - 预装：镜像拉取约 790 MB（层是压缩的，registry 还会缓存，升级只拉变化层），
-#           容器起来即可跑任务，零等待、不依赖宿主机网络。
-#   - 按需：镜像 141 MB，但首次任务要下 1.5 GB 的 wheel（pip 传的是未压缩 wheel，
-#           比镜像层压缩后大得多），国内实测 18 分钟，且强行要求宿主机能访问
-#           PyPI——NAS/内网/无代理环境下会直接失败，用户看到的是"任务一启动就报错"。
+#   - 预装：容器起来即可跑任务，零等待、不依赖宿主机网络。
+#   - 按需：镜像更小，但首次任务要下 wheel（pip 传的是未压缩 wheel），国内耗时长，
+#           且强行要求宿主机能访问 PyPI——NAS/内网/无代理环境下会直接失败。
 # 本项目使用者基本都是"部署后就要跑签到脚本"，脚本依赖属于必需项，所以预装更划算。
 #
 # 只做设备管理/API、不打算跑任务，或对镜像体积/带宽敏感时，可构建精简镜像
@@ -121,26 +120,16 @@ RUN pip install --no-cache-dir -r requirements.txt
 #  app/services/runtime_deps.py；该机制在预装镜像下探测即通过，不会重复下载）：
 #   docker build --build-arg WITH_SCRIPT_DEPS=0 -t coin11-control:slim .
 ARG WITH_SCRIPT_DEPS=1
-COPY requirements-coin11tb-docker.txt requirements-torch-cpu.txt ./
+COPY requirements-coin11tb-docker.txt ./
 # --mount=type=cache 是 BuildKit 的【构建缓存】，不会进镜像层：
-# 改 Dockerfile 里的其它内容重建时，1.5 GB 的 wheel 直接从本机缓存取，不用重下。
+# 改 Dockerfile 里的其它内容重建时，wheel 直接从本机缓存取，不用重下。
 # 因此这里去掉 --no-cache-dir（缓存落在挂载点上，不进最终镜像）。
-# 两步装、而不是一次装：
-#   1) torch/torchvision 只从 pytorch 官方 CPU 轮子源装（PyPI 上的 linux torch 是
-#      CUDA 构建，连带 nvidia-* 多占 ~2 GB）；
-#   2) 其余依赖走 /etc/pip.conf 的镜像源，【不要】再加 --extra-index-url pytorch：
-#      否则 pip 会把 jinja2/markupsafe 这类小包也从 pytorch 源拉，实测 30 kB/s 级，
-#      整个构建能多花十几分钟。
-#   torch/torchvision 已按 +cpu 装好，文件里钉的 ==2.14.1 / ==0.29.1 能被
-#   2.14.1+cpu / 0.29.1+cpu 满足（PEP 440：== 不带本地段时忽略本地段），不会重复解析。
+# 全部依赖走 /etc/pip.conf 的国内镜像源。此前分两步、单独从 download.pytorch.org
+# 装 torch/torchvision CPU 轮子，并在构建后剥离 torch/test 与 include（约 150MB），
+# 这些逻辑随 torch 移除已一并删掉。
 RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
     if [ "$WITH_SCRIPT_DEPS" = "1" ]; then \
-        pip install --index-url https://download.pytorch.org/whl/cpu \
-            -r requirements-torch-cpu.txt && \
         pip install -r requirements-coin11tb-docker.txt && \
-        SITE="$(python -c "import sysconfig; print(sysconfig.get_paths()['purelib'])")" && \
-        rm -rf "$SITE/torch/test" "$SITE/torch/include" && \
-        echo "[build] 已剥离 torch 的 test/ 与 include/（仅编译/测试用，约 150MB）" && \
         echo "[build] WITH_SCRIPT_DEPS=1 —— 脚本依赖已预装，运行时不再下载"; \
     else \
         echo "[build] WITH_SCRIPT_DEPS=0 —— 脚本依赖不进镜像，首次执行任务时自动下载"; \
@@ -195,8 +184,6 @@ ENTRYPOINT ["/usr/local/bin/docker-entrypoint.sh"]
 #   - RUNTIME_DEPS_DIR 放在 /app/data 卷内，重建容器/升级镜像都不重复下载；
 #   - pip 源不走这里：已写进 /etc/pip.conf（见上方 ARG PYPI_INDEX_URL），
 #     需要内网源时用环境变量 RUNTIME_DEPS_PIP_INDEX_URL 覆盖；
-#   - EASYOCR_MODULE_PATH：easyocr 首次使用会下载识别模型（~100 MB），
-#     放进持久卷避免重建容器后重下。
 ENV HOST=0.0.0.0 \
     PORT=8000 \
     ADB_PATH=adb \
@@ -206,8 +193,7 @@ ENV HOST=0.0.0.0 \
     NETWORK_SETTINGS_FILE=/app/data/network_settings.json \
     COIN11_DEPLOYMENT=docker \
     RUNTIME_DEPS_DIR=/app/data/py-deps \
-    RUNTIME_DEPS_AUTO_INSTALL=1 \
-    EASYOCR_MODULE_PATH=/app/data/easyocr
+    RUNTIME_DEPS_AUTO_INSTALL=1
 
 # 健康检查：镜像基于 python:3.12-slim 无 curl，用 python 探活（与 docker-compose healthcheck 同款）
 HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \

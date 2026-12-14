@@ -73,11 +73,11 @@ class Settings(BaseSettings):
     # /app/data/py-deps，与 /app/data 同卷持久化）。
     RUNTIME_DEPS_DIR: str = ""
     # 是否允许"首次执行任务时自动下载脚本依赖"。
-    # Docker 镜像默认 1（镜像不含 torch/easyocr 等重型依赖）；
+    # Docker 镜像默认 1（预装镜像下探测即通过，不会真的下载）；
     # 需要离线/内网部署时可设为 0，改用 WITH_SCRIPT_DEPS=1 构建自带依赖的镜像。
     RUNTIME_DEPS_AUTO_INSTALL: bool = True
     # 脚本依赖需求文件（相对项目根目录或绝对路径）。
-    # 由 pyproject.toml 的 coin11tb 依赖组经 uv export 生成，torch 除外。
+    # 由 pyproject.toml 的 coin11tb 依赖组经 uv export 生成。
     RUNTIME_DEPS_REQUIREMENTS: str = "requirements-coin11tb-docker.txt"
     # 额外需求文件（逗号分隔，相对项目根目录或绝对路径）。
     # 例：coin11_tb/requirements.txt —— 让上游仓库新增的依赖也能自动装进来。
@@ -86,8 +86,6 @@ class Settings(BaseSettings):
     # 默认清华源）；只有需要内网源时才填，例如
     # https://pypi.tuna.tsinghua.edu.cn/simple
     RUNTIME_DEPS_PIP_INDEX_URL: str = ""
-    # torch 的 CPU 轮子专用源（PyPI 的 linux torch 默认是 CUDA 构建，会多占 ~2 GB）
-    RUNTIME_DEPS_TORCH_INDEX_URL: str = "https://download.pytorch.org/whl/cpu"
     # pip 下载缓存目录（留空走容器内默认缓存，重建容器即失效）。
     # 指向持久卷可让"镜像升级后重装依赖"复用已下载的 wheel。
     RUNTIME_DEPS_PIP_CACHE_DIR: str = ""

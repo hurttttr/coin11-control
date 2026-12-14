@@ -2,9 +2,9 @@
 
 背景
 ----
-coin11-tb 的任务脚本在 `import utils` 阶段就依赖 torch / easyocr / opencv /
-ddddocr / onnxruntime / uiautomator2 等重型包（安装后约 1.5 GB）。把这些全部
-打进镜像会让镜像接近 2 GB，而它们只在"跑脚本"时才需要：API、设备管理、版本
+coin11-tb 的任务脚本在 `import utils` 阶段依赖 opencv / ddddocr / onnxruntime /
+uiautomator2 等包（此前还有 torch / easyocr，已从脚本侧移除）。把这些全部
+打进镜像会让镜像明显变大，而它们只在"跑脚本"时才需要：API、设备管理、版本
 管理、截图等业务代码（app/）没有任何模块 import 它们。
 
 策略
@@ -25,8 +25,7 @@ Windows bind mount（docker-compose.windows.yml）建不出这种软链接，会
 
 需求文件
 --------
-- requirements-coin11tb-docker.txt：脚本依赖（uv export 生成，torch 除外）
-- requirements-torch-cpu.txt：torch / torchvision 的 CPU 构建（单独走 CPU 源）
+- requirements-coin11tb-docker.txt：脚本依赖（uv export 生成）
 - RUNTIME_DEPS_EXTRA_REQUIREMENTS：可选的额外需求文件（逗号分隔），用于
   coin11-tb 上游仓库自带 requirements 的场景
 """
@@ -55,15 +54,11 @@ logger = logging.getLogger(__name__)
 PROFILE_NAME = "coin11-tb"
 
 # 探测用 import 名：只做 find_spec 路径查找，不真正 import 重型模块
-#（torch / easyocr 一旦 import 会占数百 MB 内存，easyocr 还会触发模型下载）
 PROBE_MODULES: tuple[str, ...] = (
     "numpy",
     "cv2",
     "PIL",
     "ddddocr",
-    "easyocr",
-    "torch",
-    "torchvision",
     "onnxruntime",
     "skimage",
     "scipy",
@@ -133,11 +128,6 @@ class RuntimeDependencyManager:
             name = "requirements-coin11tb-docker.txt"
         return name if os.path.isabs(name) else os.path.join(_PROJECT_ROOT, name)
 
-    @property
-    def torch_requirements_file(self) -> str:
-        """torch / torchvision 的 CPU 需求文件（不存在时退化为不单独装）。"""
-        return os.path.join(_PROJECT_ROOT, "requirements-torch-cpu.txt")
-
     def _extra_requirements(self) -> list[str]:
         """配置的额外需求文件（RUNTIME_DEPS_EXTRA_REQUIREMENTS，逗号分隔）。
 
@@ -172,9 +162,6 @@ class RuntimeDependencyManager:
     def _requirement_files(self) -> list[str]:
         """参与指纹与安装的全部需求文件（仅存在的）。"""
         files: list[str] = []
-        torch_req = self.torch_requirements_file
-        if os.path.isfile(torch_req):
-            files.append(torch_req)
         main_req = self.requirements_file
         if os.path.isfile(main_req):
             files.append(main_req)
@@ -356,11 +343,6 @@ class RuntimeDependencyManager:
         files = self._requirement_files()
         for path in files:
             args += ["-r", path]
-        # torch 的 CPU 轮子只发布在 download.pytorch.org，作为额外源参与解析：
-        # PyPI 上的 linux torch 默认带 CUDA 依赖（多占 ~2GB），CPU 构建版本号带
-        # +cpu 本地段（2.14.1+cpu > 2.14.1），解析时会被优先选中。
-        if settings.RUNTIME_DEPS_TORCH_INDEX_URL:
-            args += ["--extra-index-url", settings.RUNTIME_DEPS_TORCH_INDEX_URL]
         # 网页「设置 → 依赖与加速」里的 pip 开关优先：
         #   开 = 用页面配置的镜像源；关 = 显式官方 PyPI（覆盖镜像内 /etc/pip.conf）。
         # 都没配置时留空，pip 会退回 pip.conf（镜像默认国内源）。
@@ -382,13 +364,6 @@ class RuntimeDependencyManager:
                 os.remove(path)
             except OSError:
                 pass
-
-    def _strip_torch_extras(self) -> None:
-        """剥掉 torch 的 test/ 与 include/（仅编译与测试用，约 150 MB）。"""
-        for name in ("test", "include"):
-            path = os.path.join(self.lib_dir, "torch", name)
-            if os.path.isdir(path):
-                shutil.rmtree(path, ignore_errors=True)
 
     async def _ensure_pip(self) -> None:
         """确认解释器有 pip；没有就用标准库 ensurepip 引导。
@@ -490,8 +465,7 @@ class RuntimeDependencyManager:
                 )
 
             await self._emit(
-                f"[依赖] 安装任务脚本依赖到 {self.lib_dir}"
-                "（torch/easyocr/opencv 等，约 1.5 GB，视网速 3~15 分钟；仅首次需要）"
+                f"[依赖] 安装任务脚本依赖到 {self.lib_dir}（仅首次需要）"
             )
             await asyncio.to_thread(self._prepare_dirs)
             await self._ensure_pip()
@@ -500,17 +474,6 @@ class RuntimeDependencyManager:
             rc = await self._run_pip(args)
             if rc != 0:
                 raise RuntimeError(f"pip 退出码 {rc}（详见上方 [pip] 输出）")
-
-            await asyncio.to_thread(self._strip_torch_extras)
-
-            # CPU 轮子源不可用时 pip 会退回 PyPI 的 CUDA 构建（附带 nvidia-* 约 2 GB），
-            # 功能可用但白占磁盘，这里提示一下怎么换回 CPU 版。
-            if os.path.isdir(os.path.join(self.lib_dir, "nvidia")):
-                await self._emit(
-                    "[依赖] 警告：本次装入的是 CUDA 版 torch（额外 ~2 GB）。"
-                    "如需 CPU 版，确认 RUNTIME_DEPS_TORCH_INDEX_URL 可访问后"
-                    "执行 POST /api/deps/install?force=true"
-                )
 
             missing = await self.probe()
             if missing:

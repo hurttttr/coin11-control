@@ -35,7 +35,6 @@ LOG_LEVEL=INFO
 | `PROJECT_UPDATE_TTL_SECONDS` | `21600` | 镜像版本检查结果缓存时长（6 小时） |
 | `PROJECT_UPDATE_CHECK` | `1` | 设为 `0` 完全关闭镜像更新检查（离线部署） |
 | `RUNTIME_DEPS_PIP_INDEX_URL` | — | 覆盖运行期按需安装脚本依赖的 pip 源 |
-| `RUNTIME_DEPS_TORCH_INDEX_URL` | — | 覆盖 torch 的下载源 |
 | `RUNTIME_DEPS_EXTRA_REQUIREMENTS` | — | 追加上游仓库的 requirements 文件（逗号分隔） |
 
 ## ⚠️ 关于 `WS_AUTH_TOKEN`
