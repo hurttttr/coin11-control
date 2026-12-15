@@ -54,14 +54,15 @@ logger = logging.getLogger(__name__)
 PROFILE_NAME = "coin11-tb"
 
 # 探测用 import 名：只做 find_spec 路径查找，不真正 import 重型模块
+# 注意：不要加回 skimage / scipy —— 它们原本只是 easyocr 的传递依赖，脚本本身不直接使用；
+# 0.6.3 移除 easyocr 后这两个包已不在依赖树里，继续探测会让每次任务都误报"缺 2 个模块"
+# 并触发整个 requirements 的重装。
 PROBE_MODULES: tuple[str, ...] = (
     "numpy",
     "cv2",
     "PIL",
     "ddddocr",
     "onnxruntime",
-    "skimage",
-    "scipy",
     "uiautomator2",
     "uiautodev",
     "pytesseract",
