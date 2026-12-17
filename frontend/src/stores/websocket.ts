@@ -89,6 +89,7 @@ export const useWebSocketStore = defineStore('websocket', () => {
   const seededLines = ref<Map<string, Set<string>>>(new Map())
   // 连接代际：每次 connect/disconnect 递增，用于废弃过期连接的回调
   // （修复 disconnect 与重连定时器竞态导致的"幽灵重连"）
+  let nextGeneration = 0
   const generations = new Map<string, number>()
 
   // ── Getters ──
@@ -204,6 +205,10 @@ export const useWebSocketStore = defineStore('websocket', () => {
     const key = seedKey(taskId, text)
     if (seeded.has(key)) return false
     seeded.add(key)
+    if (seeded.size > MAX_LOG_MESSAGES) {
+      const oldest = seeded.values().next()
+      if (!oldest.done) seeded.delete(oldest.value)
+    }
     appendLog(getChannel(deviceId), {
       type: 'log',
       device_id: deviceId,
@@ -274,7 +279,7 @@ export const useWebSocketStore = defineStore('websocket', () => {
     const timer = setInterval(() => {
       if (ws.readyState === WebSocket.OPEN) {
         try {
-          ws.send(JSON.stringify({ action: 'ping' }))
+          ws.send('ping')
         } catch {
           // 发送失败由 onclose/onerror 兜底
         }
@@ -301,7 +306,7 @@ export const useWebSocketStore = defineStore('websocket', () => {
       return
     }
 
-    const gen = (generations.get(deviceId) ?? 0) + 1
+    const gen = ++nextGeneration
     generations.set(deviceId, gen)
 
     const ws = new WebSocket(buildUrl(deviceId))
@@ -345,7 +350,7 @@ export const useWebSocketStore = defineStore('websocket', () => {
         console.log(`[WS] ${deviceId}: ${delay / 1000}s 后尝试重连 (第 ${currentAttempts + 1} 次)`)
         reconnectAttempts.value.set(deviceId, currentAttempts + 1)
         const timer = setTimeout(() => {
-          connect(deviceId)
+          if (generations.get(deviceId) === gen) connect(deviceId)
         }, delay)
         reconnectTimers.value.set(deviceId, timer)
       }
@@ -358,8 +363,10 @@ export const useWebSocketStore = defineStore('websocket', () => {
   }
 
   function disconnect(deviceId: string): void {
-    // 递增代际，使所有在途回调（含重连定时器触发后的回调）失效
-    generations.set(deviceId, (generations.get(deviceId) ?? 0) + 1)
+    // 代际号全局递增，释放旧通道后其回调也不会命中新连接。
+    generations.delete(deviceId)
+    channels.value.delete(deviceId)
+    clearSeeds(deviceId)
     stopHeartbeat(deviceId)
 
     const timer = reconnectTimers.value.get(deviceId)
@@ -421,7 +428,7 @@ export const useWebSocketStore = defineStore('websocket', () => {
   }
 
   function disconnectAll(): void {
-    for (const deviceId of [...connectedDevices.value]) {
+    for (const deviceId of new Set([...generations.keys(), ...connectedDevices.value])) {
       disconnect(deviceId)
     }
   }

@@ -1,7 +1,7 @@
 """版本管理设置 —— 任务脚本仓库地址与跟踪分支的持久化配置。
 
 与 auto_task_settings 同构：JSON 文件 + 进程内缓存。
-Docker 部署必须把文件放在持久卷（Dockerfile: UPDATE_SETTINGS_FILE=/app/data/update_settings.json），
+Docker 部署必须把文件放在持久卷（默认 /app/data/update_settings.json），
 否则重建容器后用户在页面上配置的仓库地址会丢失。
 """
 
@@ -11,16 +11,9 @@ import os
 import re
 from urllib.parse import urlparse
 
-logger = logging.getLogger(__name__)
+from app.core.data_paths import data_file
 
-# 配置文件路径（可用环境变量覆盖，便于测试隔离；默认: 项目根目录/update_settings.json）
-SETTINGS_FILE = os.environ.get(
-    "UPDATE_SETTINGS_FILE",
-    os.path.join(
-        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-        "update_settings.json",
-    ),
-)
+logger = logging.getLogger(__name__)
 
 # git@github.com:owner/repo.git 这类 scp 风格地址
 _SCP_LIKE_RE = re.compile(r"^[\w.-]+@[\w.-]+:[\w./~-]+$")
@@ -80,15 +73,17 @@ class UpdateSettingsStore:
 
     def __init__(self) -> None:
         self._cache: dict[str, str] | None = None
+        self._cache_path: str | None = None
 
     def _load(self) -> dict[str, str]:
-        if self._cache is not None:
+        path = str(data_file("update_settings.json"))
+        if self._cache is not None and self._cache_path == path:
             return self._cache
 
         data: dict[str, str] = {"repo_url": "", "branch": ""}
-        if os.path.isfile(SETTINGS_FILE):
+        if os.path.isfile(path):
             try:
-                with open(SETTINGS_FILE, encoding="utf-8") as f:
+                with open(path, encoding="utf-8") as f:
                     raw = json.load(f)
                 if isinstance(raw, dict):
                     data = {
@@ -98,6 +93,7 @@ class UpdateSettingsStore:
             except (json.JSONDecodeError, OSError, UpdateSettingsError) as e:
                 # 配置损坏不应该让版本管理整体不可用：告警并回退默认值
                 logger.warning("读取版本设置失败，回退默认值: %s", e)
+        self._cache_path = path
         self._cache = data
         return data
 
@@ -118,18 +114,20 @@ class UpdateSettingsStore:
             "repo_url": normalize_repo_url(repo_url),
             "branch": normalize_branch(branch),
         }
-        directory = os.path.dirname(SETTINGS_FILE)
+        path = str(data_file("update_settings.json"))
+        directory = os.path.dirname(path)
         try:
             if directory:
                 os.makedirs(directory, exist_ok=True)
-            tmp = f"{SETTINGS_FILE}.tmp"
+            tmp = f"{path}.tmp"
             with open(tmp, "w", encoding="utf-8") as f:
                 json.dump(payload, f, ensure_ascii=False, indent=2)
-            os.replace(tmp, SETTINGS_FILE)
+            os.replace(tmp, path)
         except OSError as e:
             # 写盘失败时不留下与磁盘不一致的内存缓存
             self._cache = None
             raise UpdateSettingsError(f"保存版本设置失败: {e}") from e
+        self._cache_path = path
         self._cache = payload
         return dict(payload)
 

@@ -12,10 +12,31 @@ export interface NetworkInfo {
 export const useDeviceStore = defineStore('devices', () => {
   // ── State ──
   const devices = ref<DeviceInfo[]>([])
+  // 离线设备只在仪表盘短暂保留，批量操作仍使用实际返回的列表。
+  const missing = new Map<string, { device: DeviceInfo; until: number }>()
+  const recentOffline = ref<DeviceInfo[]>([])
+  const dashboardDevices = computed(() => [...devices.value, ...recentOffline.value])
+
+  function acceptList(result: DeviceInfo[]) {
+    const now = Date.now()
+    const present = new Set(result.map(d => d.serial))
+    for (const d of devices.value) {
+      if (!present.has(d.serial)) {
+        missing.set(d.serial, { device: { ...d, status: 'offline' }, until: now + 300000 })
+      }
+    }
+    for (const [serial, row] of missing) {
+      if (present.has(serial) || row.until <= now) missing.delete(serial)
+    }
+    recentOffline.value = Array.from(missing.values(), row => row.device)
+    devices.value = result
+  }
+
   const loading = ref(false)
   const error = ref<string | null>(null)
   /** getNetworkInfo 的缓存：同一会话内只请求一次，避免每次进页面都打后端 */
   const networkInfo = ref<NetworkInfo | null>(null)
+  let latestRequest = 0
   let refreshTimer: ReturnType<typeof setInterval> | null = null
 
   // ── Getters ──
@@ -35,15 +56,19 @@ export const useDeviceStore = defineStore('devices', () => {
 
   // ── Actions ──
   async function fetchDevices(): Promise<void> {
+    // 手动刷新和连接后的刷新可能与轮询重叠，仅最新请求可更新列表和加载状态。
+    const request = ++latestRequest
     loading.value = true
     error.value = null
     try {
-      devices.value = await apiFetch<DeviceInfo[]>('/api/devices')
+      const result = await apiFetch<DeviceInfo[]>('/api/devices')
+      if (request === latestRequest) acceptList(result)
     } catch (e) {
+      if (request !== latestRequest) return
       error.value = errMessage(e, '获取设备列表失败')
       console.error('[DeviceStore] fetchDevices failed:', error.value)
     } finally {
-      loading.value = false
+      if (request === latestRequest) loading.value = false
     }
   }
 
@@ -93,7 +118,7 @@ export const useDeviceStore = defineStore('devices', () => {
   function startPolling(intervalMs = 5000): void {
     stopPolling()
     refreshTimer = setInterval(() => {
-      fetchDevices()
+      if (!loading.value) fetchDevices()
     }, intervalMs)
   }
 
@@ -140,6 +165,8 @@ export const useDeviceStore = defineStore('devices', () => {
   return {
     // state
     devices,
+    dashboardDevices,
+    recentOffline,
     loading,
     error,
     networkInfo,

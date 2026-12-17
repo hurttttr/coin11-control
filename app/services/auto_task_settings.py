@@ -6,11 +6,7 @@
 import json
 import os
 
-# 配置文件路径（可用环境变量覆盖，便于测试隔离；默认: 项目根目录/auto_task_settings.json）
-SETTINGS_FILE = os.environ.get(
-    "AUTO_TASK_SETTINGS_FILE",
-    os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), "auto_task_settings.json"),
-)
+from app.core.data_paths import data_file
 
 
 class AutoTaskSettings:
@@ -21,13 +17,7 @@ class AutoTaskSettings:
         self._cache_path: str | None = None
 
     def _settings_file(self) -> str:
-        """运行时读取配置文件路径。
-
-        不在 import 期固定：Docker / 测试会在进程启动后设置
-        AUTO_TASK_SETTINGS_FILE（如 /app/data/auto_task_settings.json），
-        固定值会让这些场景悄悄读写错误的位置。
-        """
-        return os.environ.get("AUTO_TASK_SETTINGS_FILE") or SETTINGS_FILE
+        return str(data_file("auto_task_settings.json"))
 
     def _load(self) -> list[str]:
         """从 JSON 文件加载自动任务列表"""
@@ -54,10 +44,12 @@ class AutoTaskSettings:
     def set_auto_tasks(self, tasks: list[str]) -> None:
         """设置自动运行任务脚本名列表"""
         path = self._settings_file()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path + ".tmp", "w", encoding="utf-8") as f:
+            json.dump({"auto_tasks": tasks}, f, ensure_ascii=False, indent=2)
+        os.replace(path + ".tmp", path)
         self._cache = tasks
         self._cache_path = path
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump({"auto_tasks": tasks}, f, ensure_ascii=False, indent=2)
 
     def has_auto_tasks(self) -> bool:
         """是否有配置自动任务"""

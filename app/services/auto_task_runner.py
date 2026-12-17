@@ -21,6 +21,7 @@ from app.services.auto_task_history import auto_task_history
 from app.services.auto_task_settings import auto_task_settings
 from app.services.device_manager import device_manager
 from app.services.queue_control import start_device_queue
+from app.services.studio import occupied
 from app.services.task_engine import task_engine
 
 logger = logging.getLogger(__name__)
@@ -74,7 +75,7 @@ def retain_devices(online: set[str]) -> None:
 
 async def run_auto_tasks(device_id: str):
     """设备连接后自动入队并启动已配置的任务"""
-    if device_id in _auto_task_triggered:
+    if occupied(device_id) or device_id in _auto_task_triggered:
         return
     _auto_task_triggered.add(device_id)
 

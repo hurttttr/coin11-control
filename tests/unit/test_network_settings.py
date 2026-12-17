@@ -11,9 +11,7 @@
 
 import json
 import os
-import shutil
 import subprocess
-import time
 
 import pytest
 
@@ -29,23 +27,11 @@ from app.services.network_settings import (
 )
 from app.services.runtime_deps import RuntimeDependencyManager
 
-_TEST_ROOT = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-    ".test-tmp",
-    "unit",
-)
-
 
 @pytest.fixture()
-def store(monkeypatch):
-    """独立临时配置文件，避免碰真实的 network_settings.json"""
-    base = os.path.join(_TEST_ROOT, f"net_{os.getpid()}_{time.monotonic_ns()}")
-    os.makedirs(base, exist_ok=True)
-    monkeypatch.setenv("NETWORK_SETTINGS_FILE", os.path.join(base, "network_settings.json"))
-    try:
-        yield NetworkSettingsStore()
-    finally:
-        shutil.rmtree(base, ignore_errors=True)
+def store():
+    """配置文件由 conftest 按用例隔离。"""
+    return NetworkSettingsStore()
 
 
 def test_defaults(store):

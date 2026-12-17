@@ -4,7 +4,7 @@
 
 **多设备安卓自动化任务控制平台**
 
-[![Version](https://img.shields.io/badge/版本-v0.6.5-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
+[![Version](https://img.shields.io/badge/版本-v0.6.6-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
 [![Docker Pulls](https://img.shields.io/docker/pulls/hurttttr/coin11-control?style=flat-square&logo=docker&logoColor=white)](https://hub.docker.com/r/hurttttr/coin11-control)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -56,9 +56,38 @@
 
 </td>
 </tr>
+<tr>
+<td width="50%" valign="top">
+
+**脚本工作台** — 执行流程、控件捕获和规则编辑
+
+<img src="docs/screenshots/studio.png" alt="脚本工作台" width="100%">
+
+</td>
+<td width="50%" valign="top">
+
+**任务列表** — 队列状态、执行历史和耗时
+
+<img src="docs/screenshots/tasks.png" alt="任务列表" width="100%">
+
+</td>
+</tr>
 </table>
 
 ---
+
+### 脚本工作台
+
+淘金币和淘宝芭芭农场可在[脚本工作台](docs/studio.md)查看实际执行轨迹，点选手机控件维护弹窗、附加步骤、任务按钮和跳过词。保存的规则可按版本恢复。
+
+进度和计划见[后续开发目标与验收清单](docs/development-goals.md)。
+
+### 设备筛选、重连与任务统计
+
+- 在设备卡片的「＋ 分组」中输入分组名，按回车或移开焦点保存，清空可移除。搜索支持型号、序列号和组名，可同时筛选状态和分组。分组按设备序列号保存在当前浏览器，Wi-Fi 地址变化后需要重新分组。导航栏可切换深浅主题。
+- 仪表盘在当前会话中保留刚离线的设备 5 分钟，Wi-Fi 卡片可手动重连。后端对 mDNS 公告的无线调试连接地址自动补连，连续失败后逐步延长间隔，最长 5 分钟。手动断开会暂停该地址的补连，直到手动连回或服务重启。此设置只影响本服务的补连逻辑。
+- 「任务列表 → 执行历史」展示最近 500 次执行，重试分开统计，超时和手动停止计为失败。平均耗时包含依赖准备时间。摘要保存在自动任务历史文件同目录的 `task_runs.json` 中，清空队列不会清除历史。
+- 仪表盘和任务列表通过 `/ws/tasks` 接收队列变更通知，反向代理需转发此路径的 WebSocket 升级请求。沿用现有的 `VITE_WS_TOKEN` 构建配置，与后端 `WS_AUTH_TOKEN` 一致。未配置或断线时，前台页面每 10 秒轮询一次。
 
 ## 🖼️ 界面预览
 
@@ -192,7 +221,7 @@ uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 ## 🏗️ 项目结构
 
 <details>
-<summary>展开查看完整目录结构</summary>
+<summary>展开查看主要目录和入口</summary>
 
 ```
 coin11-control/
@@ -209,6 +238,8 @@ coin11-control/
 │   │   └── update.py           # 更新检查/拉取
 │   ├── services/
 │   │   ├── device_manager.py   # ADB 设备发现（含短 TTL 缓存）
+│   │   ├── mdns_reconnect.py  # 无线调试设备补连
+│   │   ├── task_history.py    # 按执行轮次保存任务摘要
 │   │   ├── task_engine.py      # 任务队列引擎（进程树终止 + 超时）
 │   │   ├── queue_control.py    # 队列启动共享助手
 │   │   ├── auto_task_runner.py # 自动任务触发 + 后台设备监视
@@ -219,6 +250,7 @@ coin11-control/
 │   │   ├── repo_manager.py
 │   │   └── version_manager.py
 │   └── schemas/device.py       # Pydantic 模型
+├── data/                       # 本地设置、任务历史和工作台规则（已忽略）
 ├── coin11_tb/                  # coin11-tb 脚本仓库（运行时自动 clone）
 ├── frontend/                   # 前端源码（monorepo，本仓库内）
 ├── demo/                       # 演示站（GitHub Pages 静态版 mock + 可选的 FastAPI 版）
@@ -228,13 +260,18 @@ coin11-control/
 │   ├── unit/                   # 单元测试（后端）
 │   └── integration/
 ├── .github/workflows/
+│   ├── ci.yml                  # 前后端测试、静态检查和版本一致性检查
+│   ├── pages.yml               # 静态演示站
+│   ├── docker-cache.yml        # 镜像构建缓存
 │   └── docker-build.yml        # 测试闸门 + 镜像构建推送 + 自动创建 Release（tag v* 触发）
 ├── .env.example
-├── requirements*.txt           # uv export 生成：后端 / 测试 / 脚本依赖 / torch CPU 钉版
+├── pyproject.toml / uv.lock    # Python 项目配置和依赖锁定
+├── requirements*.txt           # 后端、测试和 Docker 脚本依赖
 ├── Dockerfile
 ├── docker-compose.yml
 ├── docker-compose.windows.yml
 └── scripts/                    # Windows 启动脚本（.bat 双击壳，逻辑在同名 .ps1）
+    ├── version.py              # 同步版本号及校验发布标签
     ├── setup.bat / .ps1        # 环境一键初始化（幂等）
     ├── start.bat / .ps1        # 一键启动（uvicorn 8000 + 自动打开浏览器）
     └── dev.bat / .ps1          # 开发模式（后端 reload + 前端 vite dev）
@@ -243,6 +280,41 @@ coin11-control/
 </details>
 
 ---
+
+## 运行数据
+
+本地默认写入 `data/`，首次启动自动导入旧版根目录配置并保留源文件。Docker 继续使用 `./coin11-data:/app/data`。自定义目录和迁移说明见[运行数据目录](docs/configuration.md#运行数据目录)。
+
+## 版本管理
+
+平台版本以 `pyproject.toml` 的 `[project].version` 为准。源码版和 Docker 后端直接读取它。使用 Python 3.12 在根目录运行以下命令，脚本会同步 `uv.lock`、前端包清单及锁文件和本页版本徽章。
+
+```sh
+python scripts/version.py --check
+python scripts/version.py --set 0.6.7
+```
+
+第二行是升级示例。如果已手动修改 `pyproject.toml`，运行 `python scripts/version.py --sync`。更新后在 `CHANGELOG.md` 写入对应版本说明，重新构建前端，将版本文件一同提交。脚本不会自动提交、打标签或发布。
+
+## 本地检查
+
+[CI](.github/workflows/ci.yml) 在推送到 `master` 或 `main`、提交 PR 和手动触发时执行。后端覆盖 Ubuntu 和 Windows，前端在 Ubuntu 上使用 Node.js 22。镜像发布复用同一流程，`v*` 标签须与项目版本完全匹配。
+
+在已安装开发依赖的环境中，从仓库根目录运行以下命令。
+
+```sh
+python scripts/version.py --check
+python -m pytest -q
+python -m ruff check app tests scripts/version.py
+python -m mypy app scripts/version.py
+cd frontend
+npm ci
+npm run lint
+npm test
+npm run build
+```
+
+测试临时目录位于 `.test-tmp/`，前端构建输出位于 `frontend-dist/`。两者均不提交。后端测试使用模拟设备和脚本，Windows 专用的无头集成测试在其他系统跳过。
 
 ## 🤝 贡献
 

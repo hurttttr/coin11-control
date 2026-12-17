@@ -12,6 +12,7 @@ from app.schemas.device import (
 from app.services.auto_task_runner import run_auto_tasks
 from app.services.auto_task_settings import auto_task_settings
 from app.services.device_manager import device_manager
+from app.services.mdns_reconnect import mdns_reconnector
 from app.services.network_info import get_network_info
 from app.services.screen_capture import screen_capture
 from app.services.task_engine import task_engine
@@ -30,13 +31,16 @@ async def list_devices():
     """
     devices = await device_manager.get_devices()
     logger.info("发现 %s 台设备: %s", len(devices), [d["serial"] for d in devices])
-    return devices
+    return [dict(d, status="busy") if task_engine.is_running(d["serial"]) else d for d in devices]
 
 
 @router.post("/connect")
 async def connect_device(req: DeviceConnectRequest):
     """远程连接 ADB 设备 (IP:Port)，连接后自动执行已配置的自动任务"""
     result = await device_manager.connect_device(req.address)
+    if not result.get("success"):
+        raise HTTPException(status_code=400, detail=result.get("message") or "连接失败")
+    mdns_reconnector.resume(req.address)
     # 连接成功后立即触发自动任务（watcher 最长要等一个扫描周期，这里即时触发）
     if result.get("success") and auto_task_settings.has_auto_tasks():
         await run_auto_tasks(req.address)
@@ -62,8 +66,15 @@ async def network_info():
 @router.delete("/{serial}")
 async def disconnect_device(serial: str):
     """断开设备连接"""
-    result = await device_manager.disconnect_device(serial)
-    return result
+    mdns_reconnector.pause(serial)
+    try:
+        result = await device_manager.disconnect_device(serial)
+        if not result.get("success"):
+            raise HTTPException(status_code=400, detail=result.get("message") or "断开失败")
+        return result
+    except Exception:
+        mdns_reconnector.resume(serial)
+        raise
 
 
 @router.get("/{serial}")

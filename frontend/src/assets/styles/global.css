@@ -1,24 +1,25 @@
 /* ========== CSS Custom Properties (Dark Tech Theme) ========== */
-:root {
-  --bg-primary: #0a0e1a;
-  --bg-secondary: #111827;
-  --bg-card: #1a1f35;
-  --bg-card-hover: #222a45;
+:root, [data-theme="light"] .log-viewer {
+  color-scheme: dark;
+  --bg-primary: #0b101b;
+  --bg-secondary: #101827;
+  --bg-card: #151f30;
+  --bg-card-hover: #1b293d;
   --bg-glass: rgba(26, 31, 53, 0.6);
-  --accent: #00f0ff;
+  --accent: #51dbe8;
   --accent-dim: rgba(0, 240, 255, 0.15);
   --accent-glow: rgba(0, 240, 255, 0.3);
   --text-primary: #e2e8f0;
   --text-secondary: #b0c4d8;
-  --text-muted: #8899b0;
-  --success: #10b981;
+  --text-muted: #99acc3;
+  --success: #38d6a3;
   --success-dim: rgba(16, 185, 129, 0.15);
-  --warning: #f59e0b;
+  --warning: #fbb954;
   --warning-dim: rgba(245, 158, 11, 0.15);
-  --error: #ef4444;
+  --error: #ff7885;
   --error-dim: rgba(239, 68, 68, 0.15);
-  --info: #3b82f6;
-  --border: rgba(148, 163, 184, 0.1);
+  --info: #71aaff;
+  --border: rgba(148, 163, 184, 0.17);
   --border-accent: rgba(0, 240, 255, 0.2);
   --sidebar-width: 260px;
   --header-height: 0px;
@@ -36,6 +37,29 @@
   --font-size-xl: 22px;
   --font-size-2xl: 28px;
 }
+
+[data-theme="light"] {
+  color-scheme: light;
+  --bg-primary: #f2f6fb;
+  --bg-secondary: #fff;
+  --bg-card: #fff;
+  --bg-card-hover: #f5faff;
+  --bg-glass: rgba(255, 255, 255, 0.92);
+  --accent: #007782;
+  --accent-dim: #dcf4f5;
+  --accent-glow: rgba(0, 119, 130, 0.14);
+  --text-primary: #132437;
+  --text-secondary: #344864;
+  --text-muted: #566b81;
+  --success: #067454;
+  --warning: #945400;
+  --error: #b72942;
+  --info: #235fba;
+  --border: #d8e1ec;
+  --border-accent: #71babe;
+}
+
+[data-theme="light"] .log-viewer { color: var(--text-primary); }
 
 /* 侧边栏在中等屏幕上收窄，把宽度让给内容区（小屏笔记本常见的 1280/1366）。
    ≤1180px 时只保留图标（见 SideNav.vue 的同断点规则），正文宽度不再被导航挤压。 */
@@ -223,7 +247,8 @@ body {
   padding: 0;
   background-color: var(--bg-primary);
   color: var(--text-primary);
-  font-family: 'JetBrains Mono', 'Fira Code', 'Consolas', monospace;
+  font-family: system-ui, 'PingFang SC', 'Microsoft YaHei', sans-serif;
+  font-variant-numeric: tabular-nums;
   font-size: 15px;
   line-height: 1.7;
   -webkit-font-smoothing: antialiased;

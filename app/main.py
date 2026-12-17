@@ -18,6 +18,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from app.api.v1.router import router as v1_router
 from app.core.config import Settings, get_settings
+from app.core.data_paths import migrate_legacy_data
 from app.core.logging_config import setup_logging
 from app.core.runtime import app_version
 from app.services import git_ops
@@ -207,6 +208,7 @@ async def lifespan(app: FastAPI):
     """应用生命周期管理"""
     # 统一日志配置（幂等；从 LOG_LEVEL 环境变量读取级别）
     setup_logging(settings.LOG_LEVEL)
+    await asyncio.to_thread(migrate_legacy_data)
 
     logger.info("=" * 50)
     logger.info("  Coin11-TB Control API 启动中...")
@@ -308,6 +310,7 @@ async def lifespan(app: FastAPI):
     app.state.coin11_tb_ready = clone_ok
 
     # 启动后台设备监视：设备上线自动触发任务，不依赖前端轮询/网页打开
+    await asyncio.to_thread(task_engine.history.load)
     await auto_task_watcher.start()
 
     # 启动 mDNS 补连：adb 自带的 mDNS 自动连接在换网/无线调试重开后经常不触发
@@ -320,6 +323,7 @@ async def lifespan(app: FastAPI):
     # 关闭时: 停止后台监视 + 清理所有截图流
     await mdns_reconnector.stop()
     await auto_task_watcher.stop()
+    await task_engine.history.flush()
     for serial in list(screen_capture.active_streams):
         await screen_capture.stop_stream(serial)
     logger.info("Coin11-TB Control API 正在关闭...")
@@ -346,6 +350,41 @@ app.include_router(v1_router, dependencies=[verify_api_token(settings)])
 # ---------- WebSocket 端点 ----------
 # 注意：必须先于下方 "/" 静态挂载注册，否则生产模式（frontend-dist 存在）下
 # 根路径 Mount 会匹配并吞掉 /ws/* 升级请求。
+
+
+@app.websocket("/ws/tasks")
+async def task_events(websocket: WebSocket, token: str | None = Query(default=None)):
+    """只发变更信号，不启动设备截图流。每个连接最多保留一个待处理信号。"""
+    if token is None or not _tokens_equal(token, settings.WS_AUTH_TOKEN):
+        await websocket.close(code=4001)
+        return
+    await websocket.accept()
+    changed = asyncio.Event()
+    task_engine.listeners.add(changed)
+    changed.set()
+    receive = asyncio.create_task(websocket.receive_text())
+    notify = asyncio.create_task(changed.wait())
+    try:
+        while True:
+            done, _ = await asyncio.wait(
+                {receive, notify}, timeout=20, return_when=asyncio.FIRST_COMPLETED
+            )
+            if receive in done:
+                receive.result()
+                receive = asyncio.create_task(websocket.receive_text())
+            if notify in done:
+                changed.clear()
+                notify = asyncio.create_task(changed.wait())
+                await websocket.send_text("changed")
+            elif not done:
+                await websocket.send_text("ping")
+    except WebSocketDisconnect:
+        pass
+    finally:
+        task_engine.listeners.discard(changed)
+        receive.cancel()
+        notify.cancel()
+        await asyncio.gather(receive, notify, return_exceptions=True)
 
 
 @app.websocket("/ws/device/{device_id}")

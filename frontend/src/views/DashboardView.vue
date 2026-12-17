@@ -3,13 +3,14 @@ import { onMounted } from 'vue'
 import { storeToRefs } from 'pinia'
 import { useDeviceStore } from '@/stores/devices'
 import { useTaskStore } from '@/stores/tasks'
+import { useTaskEvents } from '@/composables/useTaskEvents'
 import DeviceGrid from '@/components/device/DeviceGrid.vue'
 import ErrorBanner from '@/components/common/ErrorBanner.vue'
 
 const deviceStore = useDeviceStore()
 const taskStore = useTaskStore()
 
-const { devices, loading: devicesLoading, error: deviceError } = storeToRefs(deviceStore)
+const { loading: devicesLoading, error: deviceError } = storeToRefs(deviceStore)
 const { allTasks, pendingTasks, runningTasks, completedTasks, failedTasks, activeTasks, loading: tasksLoading, error: taskError } = storeToRefs(taskStore)
 
 onMounted(() => {
@@ -17,6 +18,15 @@ onMounted(() => {
   taskStore.fetchTasks()
   // 版本更新检查由 AppLayout 中的 UpdateBanner 统一触发
 })
+
+const live = useTaskEvents(async () => {
+  await Promise.all([taskStore.fetchTasks(), live.value && deviceStore.fetchDevices()])
+})
+
+function refreshDashboard(): void {
+  deviceStore.fetchDevices()
+  taskStore.fetchTasks()
+}
 
 /** 页面级错误：设备列表优先（更基础），其次任务列表 */
 function retryFailed(): void {
@@ -31,13 +41,15 @@ function retryFailed(): void {
     <div class="page-header">
       <div>
         <h1 class="page-title">仪表盘</h1>
-        <p class="page-subtitle">设备概览与任务状态</p>
+        <p class="page-subtitle">设备与任务 · {{ live ? '实时同步' : '每 10 秒刷新' }}</p>
       </div>
-      <div class="header-stats">
-        <button class="btn-refresh-header" @click="deviceStore.fetchDevices()" :disabled="devicesLoading">
-          ⟳
-        </button>
-      </div>
+      <button class="btn-refresh" @click="refreshDashboard" :disabled="devicesLoading || tasksLoading">
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none"
+          stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20 10a8 8 0 1 0 0 5M20 4v6h-6" />
+        </svg>
+        刷新全部
+      </button>
     </div>
 
     <!-- 页面级错误提示：设备列表 / 任务列表拉取失败 -->
@@ -60,7 +72,7 @@ function retryFailed(): void {
           </svg>
         </div>
         <div class="stat-body">
-          <div class="stat-value accent">{{ deviceStore.onlineDevices.length }}</div>
+          <div class="stat-value online">{{ deviceStore.onlineDevices.length }}</div>
           <div class="stat-label">在线</div>
         </div>
       </div>
@@ -84,7 +96,7 @@ function retryFailed(): void {
           </svg>
         </div>
         <div class="stat-body">
-          <div class="stat-value error">{{ deviceStore.offlineDevices.length }}</div>
+          <div class="stat-value error">{{ deviceStore.offlineDevices.length + deviceStore.recentOffline.length }}</div>
           <div class="stat-label">离线</div>
         </div>
       </div>
@@ -107,17 +119,10 @@ function retryFailed(): void {
       <div class="section-header">
         <h2 class="section-title">设备列表</h2>
         <div class="section-actions">
-          <span class="device-total">共 {{ deviceStore.deviceCount }} 台</span>
-          <button
-            class="btn-refresh"
-            @click="deviceStore.fetchDevices()"
-            :disabled="devicesLoading"
-          >
-            ⟳ 刷新
-          </button>
+          <span class="device-total">共 {{ deviceStore.dashboardDevices.length }} 台</span>
         </div>
       </div>
-      <DeviceGrid :devices="devices" :loading="devicesLoading" />
+      <DeviceGrid />
     </section>
 
     <!-- 任务概览 -->
@@ -132,22 +137,30 @@ function retryFailed(): void {
         <div v-if="allTasks.length === 0" class="overview-empty">
           暂无任务
         </div>
-        <div v-else class="overview-stats">
-          <div class="overview-stat">
-            <span class="overview-value pending">{{ pendingTasks.length }}</span>
-            <span class="overview-label">等待中</span>
+        <div v-else>
+          <div class="task-bar" aria-hidden="true">
+            <span :style="{ flex: pendingTasks.length, background: 'var(--warning)' }" />
+            <span :style="{ flex: runningTasks.length, background: 'var(--info)' }" />
+            <span :style="{ flex: completedTasks.length, background: 'var(--success)' }" />
+            <span :style="{ flex: failedTasks.length, background: 'var(--error)' }" />
           </div>
-          <div class="overview-stat">
-            <span class="overview-value running">{{ runningTasks.length }}</span>
-            <span class="overview-label">运行中</span>
-          </div>
-          <div class="overview-stat">
-            <span class="overview-value completed">{{ completedTasks.length }}</span>
-            <span class="overview-label">已完成</span>
-          </div>
-          <div class="overview-stat">
-            <span class="overview-value failed">{{ failedTasks.length }}</span>
-            <span class="overview-label">失败</span>
+          <div class="overview-stats">
+            <div class="overview-stat">
+              <span class="overview-value pending">{{ pendingTasks.length }}</span>
+              <span class="overview-label">等待中</span>
+            </div>
+            <div class="overview-stat">
+              <span class="overview-value running">{{ runningTasks.length }}</span>
+              <span class="overview-label">运行中</span>
+            </div>
+            <div class="overview-stat">
+              <span class="overview-value completed">{{ completedTasks.length }}</span>
+              <span class="overview-label">已完成</span>
+            </div>
+            <div class="overview-stat">
+              <span class="overview-value failed">{{ failedTasks.length }}</span>
+              <span class="overview-label">失败</span>
+            </div>
           </div>
         </div>
       </div>
@@ -159,7 +172,7 @@ function retryFailed(): void {
 .dashboard {
   display: flex;
   flex-direction: column;
-  gap: 28px;
+  gap: 22px;
 }
 
 /* ── Page Header ── */
@@ -169,30 +182,8 @@ function retryFailed(): void {
   font-size: 26px;
 }
 
-.btn-refresh-header {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 36px;
-  height: 36px;
-  border-radius: 8px;
-  border: 1px solid var(--border);
-  background: var(--bg-card);
-  color: var(--text-secondary);
-  font-size: 16px;
-  cursor: pointer;
-  transition: all 0.2s;
-}
-
-.btn-refresh-header:hover:not(:disabled) {
-  border-color: var(--border-accent);
-  color: var(--accent);
-}
-
-.btn-refresh-header:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
+.page-header { align-items: center; }
+.btn-refresh { display: inline-flex; gap: 7px; align-items: center; }
 
 /* ── 统计卡片 ── */
 .stats-grid {
@@ -256,7 +247,7 @@ function retryFailed(): void {
   margin-bottom: 2px;
 }
 
-.stat-value.accent { color: var(--accent); }
+.stat-value.online { color: var(--success); }
 .stat-value.info { color: var(--info); }
 .stat-value.error { color: var(--error); }
 .stat-value.warning { color: var(--warning); }
@@ -315,7 +306,7 @@ function retryFailed(): void {
 
 /* ── 任务概览 ── */
 .task-overview {
-  padding: 24px;
+  padding: 16px;
 }
 
 .overview-empty {
@@ -323,6 +314,14 @@ function retryFailed(): void {
   color: var(--text-muted);
   font-size: 13px;
   padding: 20px;
+}
+
+.task-bar {
+  display: flex;
+  height: 5px;
+  border-radius: 4px;
+  overflow: hidden;
+  margin-bottom: 12px;
 }
 
 .overview-stats {
@@ -333,13 +332,13 @@ function retryFailed(): void {
 
 .overview-stat {
   display: flex;
-  flex-direction: column;
+  justify-content: center;
   align-items: center;
   gap: 4px;
 }
 
 .overview-value {
-  font-size: 28px;
+  font-size: 22px;
   font-weight: 700;
 }
 
@@ -349,9 +348,19 @@ function retryFailed(): void {
 .overview-value.failed { color: var(--error); }
 
 .overview-label {
-  font-size: 11px;
+  font-size: 13px;
   color: var(--text-muted);
   text-transform: uppercase;
   letter-spacing: 1px;
+}
+
+@media (max-width: 600px) {
+  .dashboard { gap: 18px; }
+  .stats-grid, .overview-stats { gap: 8px; }
+  .stat-card { padding: 12px; gap: 10px; }
+  .stat-icon { width: 34px; height: 34px; }
+  .stat-value { font-size: 23px; }
+  .overview-stat { flex-direction: column; gap: 0; }
+  .overview-label { font-size: 12px; }
 }
 </style>

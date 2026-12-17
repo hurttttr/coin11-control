@@ -1,6 +1,6 @@
 [project]
 name = "coin11-control"
-version = "0.6.5"
+version = "0.6.6"
 description = "Coin11-TB 网页控制平台后端 API"
 readme = "README.md"
 # 钉 3.12：coin11-tb 任务脚本的二进制 wheel（torch/easyocr/opencv 系）在 Python 3.13+
@@ -74,6 +74,11 @@ warn_return_any = true
 warn_unused_configs = true
 check_untyped_defs = false
 no_implicit_optional = true
+
+# 工作台在脚本子进程中按需加载该依赖，后端 CI 不安装 Android 脚本依赖。
+[[tool.mypy.overrides]]
+module = "uiautomator2"
+ignore_missing_imports = true
 
 [tool.uv]
 # uv sync 默认安装 dev + coin11tb 两组：一条命令装出"后端 + 任务脚本"完整可跑环境。

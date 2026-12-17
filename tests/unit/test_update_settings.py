@@ -4,7 +4,6 @@ import json
 
 import pytest
 
-from app.services import update_settings as module
 from app.services.update_settings import (
     UpdateSettingsError,
     UpdateSettingsStore,
@@ -71,7 +70,7 @@ def test_branch_empty_means_auto_detect():
 
 def test_save_and_reload(tmp_path, monkeypatch):
     settings_file = tmp_path / "update_settings.json"
-    monkeypatch.setattr(module, "SETTINGS_FILE", str(settings_file))
+    monkeypatch.setenv("UPDATE_SETTINGS_FILE", str(settings_file))
 
     store = UpdateSettingsStore()
     store.save("git@github.com:owner/repo.git", "release/1.2")
@@ -89,7 +88,7 @@ def test_save_and_reload(tmp_path, monkeypatch):
 
 def test_invalid_value_is_not_written(tmp_path, monkeypatch):
     settings_file = tmp_path / "update_settings.json"
-    monkeypatch.setattr(module, "SETTINGS_FILE", str(settings_file))
+    monkeypatch.setenv("UPDATE_SETTINGS_FILE", str(settings_file))
 
     store = UpdateSettingsStore()
     with pytest.raises(UpdateSettingsError):
@@ -100,7 +99,7 @@ def test_invalid_value_is_not_written(tmp_path, monkeypatch):
 def test_corrupted_file_falls_back_to_default(tmp_path, monkeypatch):
     settings_file = tmp_path / "update_settings.json"
     settings_file.write_text("{not json", encoding="utf-8")
-    monkeypatch.setattr(module, "SETTINGS_FILE", str(settings_file))
+    monkeypatch.setenv("UPDATE_SETTINGS_FILE", str(settings_file))
 
     store = UpdateSettingsStore()
     assert store.get() == {"repo_url": "", "branch": ""}

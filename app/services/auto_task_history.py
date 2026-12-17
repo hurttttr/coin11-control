@@ -13,22 +13,13 @@ import logging
 import os
 from datetime import date
 
-logger = logging.getLogger(__name__)
+from app.core.data_paths import data_file
 
-_PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+logger = logging.getLogger(__name__)
 
 
 def _history_file() -> str:
-    """运行时解析路径：Docker / 测试会在进程启动后设置环境变量，import 期固化会读错位置。"""
-    explicit = os.environ.get("AUTO_TASK_HISTORY_FILE")
-    if explicit:
-        return explicit
-    settings_file = os.environ.get("AUTO_TASK_SETTINGS_FILE")
-    if settings_file:
-        return os.path.join(
-            os.path.dirname(os.path.abspath(settings_file)), "auto_task_history.json"
-        )
-    return os.path.join(_PROJECT_ROOT, "auto_task_history.json")
+    return str(data_file("auto_task_history.json"))
 
 
 class AutoTaskHistory:
@@ -79,9 +70,9 @@ class AutoTaskHistory:
             return False
         scripts.add(script_name)
 
-        path, day = self._cache_path, self._cache_day
+        path, day = self._cache_path or _history_file(), self._cache_day
         try:
-            parent = os.path.dirname(path or "")
+            parent = os.path.dirname(path)
             if parent:
                 os.makedirs(parent, exist_ok=True)
             # 只写当天数据，旧日期随下一次写入自然淘汰

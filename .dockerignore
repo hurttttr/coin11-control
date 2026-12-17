@@ -9,6 +9,9 @@ venv/
 # Node
 frontend/node_modules/
 frontend/dist/
+frontend/tsconfig.tsbuildinfo
+frontend/coverage/
+frontend/.vite/
 node_modules/
 .cache/
 
@@ -36,10 +39,17 @@ docker-compose.yml
 
 # 运行时状态文件（不入镜像；容器内统一放 /app/data 卷）
 coin11_tb/
-# 本地已按需下载的脚本依赖（约 1.5 GB，绝不能被 COPY . ./ 带进镜像）
+data/
+coin11-data/
+studio/
+# 本地已按需下载的脚本依赖（约 1.5 GB，不发送到构建上下文）
 py-deps/
 task_state.json
 auto_task_settings.json
+auto_task_settings.json.tmp
+auto_task_history.json
+task_runs.json
+task_runs.json.tmp
 update_settings.json
 update_settings.json.tmp
 network_settings.json
@@ -52,7 +62,7 @@ network_settings.json.tmp
 .mypy_cache/
 frontend-dist/
 
-# 仓库自带的开发 / 演示 / 文档资源：运行时零引用，不该被 COPY . ./ 带进镜像。
+# 仓库自带的开发 / 演示 / 文档资源：运行时零引用，不发送到构建上下文。
 # （pytest-of-* 是本机跑测试留下的 tmp 目录，名字带主机用户名，属典型的"垃圾进镜像"）
 tests/
 demo/

@@ -7,6 +7,9 @@
 import os
 import tempfile
 
+from app.services import studio_runtime
+from app.services.studio import versions
+
 # 启动器脚本模板
 LAUNCHER_TEMPLATE = r'''"""coin11-tb 启动器 — 自动注入设备选择和用户选择"""
 import os
@@ -93,13 +96,25 @@ globals_dict = {{
     "__builtins__": __builtins__,
 }}
 
-exec(compile(script_code, script_path, "exec"), globals_dict)
+{compile_script}
+exec(compiled, globals_dict)
 '''
 
 
 def create_launcher_script(coin11_tb_dir: str, target_script: str) -> str:
     """创建启动器脚本并写入临时文件"""
+    name = os.path.basename(target_script)
+    compile_script = 'compiled = compile(script_code, script_path, "exec")'
+    if name in studio_runtime.SCRIPTS:
+        current = versions(name)[0]
+        rules = [rule.model_dump() for rule in current.rules]
+        compile_script = (
+            "import runpy\n"
+            f"prepare = runpy.run_path({studio_runtime.__file__!r})['prepare']\n"
+            f"compiled = prepare(script_code, script_path, globals_dict, {rules!r}, {current.revision})"
+        )
     code = LAUNCHER_TEMPLATE.format(
+        compile_script=compile_script,
         coin11_tb_dir=coin11_tb_dir,
         target_script=target_script,
     )

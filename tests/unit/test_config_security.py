@@ -8,34 +8,13 @@
    - API_AUTH_TOKEN 设置后 → 无/错 token 被拒(401)，正确 token 通过，/api/health 豁免
 3. WS 端点：不带 token 时被拒绝（close code 4001）
 
-说明：本模块在导入 app.main 之前设置最小测试环境变量（COIN11_TB_PATH 指向
-不存在的目录 → clone 快速失败；AUTO_TASK_SETTINGS_FILE 为空 → watcher 跳过扫描），
-避免 lifespan 触发真实的 git clone / ADB 调用。
+使用独立的 FastAPI 实例，避免启动仓库同步和设备监视。
 """
 
-import os
+import logging
 
-# ---- 在导入 app.main 之前设置隔离环境 ----
-_WORKSPACE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_TMP = os.path.join(_WORKSPACE, ".test-tmp")
-os.makedirs(_TMP, exist_ok=True)
-os.environ["TMP"] = _TMP
-os.environ["TEMP"] = _TMP
-os.environ["COIN11_TB_PATH"] = os.path.join(_TMP, "no-such-coin11-tb")
-_EMPTY_TASKS = os.path.join(_TMP, "empty_auto_tasks.json")
-os.environ["AUTO_TASK_SETTINGS_FILE"] = _EMPTY_TASKS
-# 确保初始状态文件存在且为空，watcher 直接跳过设备扫描
-with open(_EMPTY_TASKS, "w", encoding="utf-8") as _f:
-    _f.write('{"auto_tasks": []}')
-
-# E402 有意为之：隔离环境变量（COIN11_TB_PATH / AUTO_TASK_SETTINGS_FILE / TMP 等）
-# 必须先于任何 app.* 导入设置（见模块 docstring），否则 import 时会触发真实的
-# git clone / ADB 调用。下面三个导入本身虽不加载 app，但刻意保持在环境隔离块
-# 之后，防止未来有人把 app 导入插入此处或被工具自动上移到环境设置之前。
-import logging  # noqa: E402
-
-from fastapi import APIRouter, FastAPI  # noqa: E402
-from fastapi.testclient import TestClient  # noqa: E402
+from fastapi import APIRouter, FastAPI
+from fastapi.testclient import TestClient
 
 # ---------- CORS 一致性 ----------
 
@@ -145,14 +124,16 @@ def test_api_health_always_exempt():
         assert r.status_code == 200
 
 
-# ---------- WS 端点鉴权（真实 app.main，环境已隔离，clone 快速失败） ----------
+# ---------- WS 端点鉴权（单独挂载路由，不启动后台服务） ----------
 
 
 def test_ws_rejects_missing_token():
     """WS 端点不带 token → 拒绝连接（close code 4001）"""
     import app.main as main_mod
 
-    with TestClient(main_mod.app) as client:
+    app = FastAPI()
+    app.websocket("/ws/device/{device_id}")(main_mod.device_websocket)
+    with TestClient(app) as client:
         try:
             with client.websocket_connect("/ws/device/FAKE", expect=4001):
                 pass

@@ -6,20 +6,20 @@
 """
 
 import os
+import tomllib
 from functools import lru_cache
 from importlib import metadata
-
-# 与 pyproject.toml 的 version 保持一致；包未安装（源码直跑 / Docker 只装依赖）时回退
-_VERSION_FALLBACK = "0.6.5"
+from pathlib import Path
 
 
 @lru_cache
 def app_version() -> str:
-    """平台版本号：优先取已安装包元数据，读不到时回退常量。"""
-    try:
-        return metadata.version("coin11-control")
-    except metadata.PackageNotFoundError:
-        return _VERSION_FALLBACK
+    """源码和镜像读同一份项目元数据，独立安装时读取包版本。"""
+    manifest = Path(__file__).resolve().parents[2] / "pyproject.toml"
+    if manifest.is_file():
+        with manifest.open("rb") as stream:
+            return str(tomllib.load(stream)["project"]["version"])
+    return metadata.version("coin11-control")
 
 
 def deployment_mode() -> str:

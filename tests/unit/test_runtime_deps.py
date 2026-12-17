@@ -11,24 +11,18 @@
 import asyncio
 import json
 import os
-import shutil
 import sys
-import time
 
 import pytest
 
 from app.core.config import get_settings
 from app.services.runtime_deps import RuntimeDependencyManager
 
-_WORKSPACE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_TEST_ROOT = os.path.join(_WORKSPACE, ".test-tmp", "unit")
-
 
 @pytest.fixture()
-def manager(monkeypatch):
+def manager(monkeypatch, tmp_path):
     """独立临时依赖目录 + 需求文件，避免碰真实 py-deps/ 与网络"""
-    base = os.path.join(_TEST_ROOT, f"deps_{os.getpid()}_{time.monotonic_ns()}")
-    os.makedirs(base, exist_ok=True)
+    base = str(tmp_path)
     req = os.path.join(base, "requirements-test.txt")
     with open(req, "w", encoding="utf-8") as f:
         f.write("numpy==2.5.3\n")
@@ -43,7 +37,6 @@ def manager(monkeypatch):
         yield RuntimeDependencyManager()
     finally:
         get_settings.cache_clear()
-        shutil.rmtree(base, ignore_errors=True)
 
 
 async def test_auto_install_disabled_skips_probe(manager, monkeypatch):

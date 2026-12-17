@@ -71,6 +71,7 @@ export const useTaskStore = defineStore('tasks', () => {
 
   /** 获取指定设备的任务队列 */
   async function fetchQueue(deviceId: string): Promise<void> {
+    latestList++
     loading.value = true
     error.value = null
     try {
@@ -94,16 +95,20 @@ export const useTaskStore = defineStore('tasks', () => {
   }
 
   /** 获取所有设备队列 */
+  let latestList = 0
   async function fetchTasks(): Promise<void> {
     loading.value = true
     error.value = null
+    const request = ++latestList
     try {
-      taskQueues.value = await apiFetch<TaskQueueData[]>('/api/tasks')
+      const rows = await apiFetch<TaskQueueData[]>('/api/tasks?include_log=false')
+      if (request === latestList) taskQueues.value = rows
     } catch (e) {
+      if (request !== latestList) return
       error.value = errMessage(e, '获取任务列表失败')
       console.error('[TaskStore] fetchTasks failed:', error.value)
     } finally {
-      loading.value = false
+      if (request === latestList) loading.value = false
     }
   }
 

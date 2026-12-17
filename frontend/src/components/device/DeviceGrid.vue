@@ -14,7 +14,36 @@ interface PairResponse {
 }
 
 const deviceStore = useDeviceStore()
-const { devices, loading } = storeToRefs(deviceStore)
+const { dashboardDevices: devices, loading } = storeToRefs(deviceStore)
+const search = ref('')
+const status = ref('')
+const group = ref('')
+const groups = ref(new Map<string, string>())
+const groupKey = 'coin11:groups'
+try {
+  const saved = JSON.parse(localStorage.getItem(groupKey) || '[]')
+  for (const [key, name] of saved) {
+    if (typeof key === 'string' && typeof name === 'string') groups.value.set(key, name)
+  }
+} catch { /* 本地存储不可用时仍支持本次分组 */ }
+const names = computed(() => [...new Set(groups.value.values())].sort())
+const visible = computed(() => {
+  const query = search.value.trim().toLowerCase()
+  return devices.value.filter(d => {
+    const name = groups.value.get(d.serial) || ''
+    return (!status.value || status.value === d.status)
+      && (!group.value || group.value === name)
+      && [d.serial, d.model, name].some(value => value.toLowerCase().includes(query))
+  })
+})
+
+function setGroup(serial: string, value: string) {
+  const name = value.trim()
+  if (name) groups.value.set(serial, name)
+  else groups.value.delete(serial)
+  if (!names.value.includes(group.value)) group.value = ''
+  try { localStorage.setItem(groupKey, JSON.stringify([...groups.value])) } catch { /* 本次有效 */ }
+}
 
 /** 后端 network-info 返回的网段前缀（含尾点，如 "192.168.1."），连接/配对输入框共用 */
 const networkPrefix = ref('')
@@ -62,7 +91,13 @@ async function prefillSubnet(): Promise<void> {
   if (networkPrefix.value && !connectHost.value) connectHost.value = networkPrefix.value
 }
 
+const canConnect = computed(() => {
+  const host = connectHost.value.trim()
+  return !connecting.value && host.length > 0 && !host.endsWith('.')
+})
+
 async function handleConnect(): Promise<void> {
+  if (!canConnect.value) return
   const address = buildDeviceAddress(connectHost.value, connectPort.value)
   if (!address) return
   connecting.value = true
@@ -162,7 +197,8 @@ function closePairDialog(): void {
             v-model="connectHost"
             type="text"
             class="connect-input connect-host-input"
-            placeholder="IP 最后一段，例如 100（也可粘贴完整 IP:Port）"
+            aria-label="设备 IP 地址或 IP:端口"
+            placeholder="设备 IP 或 IP:端口"
             @keyup.enter="handleConnect"
           />
           <input
@@ -170,12 +206,13 @@ function closePairDialog(): void {
             type="text"
             inputmode="numeric"
             class="connect-input connect-port-input"
-            placeholder="端口（默认 5555）"
+            aria-label="连接端口，默认 5555"
+            placeholder="5555"
             @keyup.enter="handleConnect"
           />
           <button
             class="btn-connect"
-            :disabled="connecting || !connectHost.trim()"
+            :disabled="!canConnect"
             @click="handleConnect"
           >
             <span v-if="connecting" class="spinner-sm" />
@@ -183,7 +220,7 @@ function closePairDialog(): void {
           </button>
         </div>
         <button class="btn-pair" @click="openPairDialog">
-          📟 配对
+          配对
         </button>
       </div>
       <p v-if="networkPrefix" class="connect-hint" role="note">
@@ -192,6 +229,22 @@ function closePairDialog(): void {
       <p v-if="connectError" class="connect-error" role="alert">{{ connectError }}</p>
     </div>
 
+    <div v-if="devices.length || search || status || group" class="filters">
+      <input v-model="search" type="search" placeholder="搜索型号、序列号或分组" aria-label="搜索设备" />
+      <select v-model="status" aria-label="设备状态">
+        <option value="">全部状态</option>
+        <option value="online">在线</option>
+        <option value="busy">忙碌</option>
+        <option value="offline">离线</option>
+      </select>
+      <select v-model="group" aria-label="设备分组">
+        <option value="">全部分组</option>
+        <option v-for="name in names" :key="name">{{ name }}</option>
+      </select>
+      <datalist id="device-groups">
+        <option v-for="name in names" :key="name" :value="name" />
+      </datalist>
+    </div>
     <!-- 设备网格 -->
     <div class="device-grid">
       <div v-if="loading && devices.length === 0" class="grid-placeholder">
@@ -203,8 +256,11 @@ function closePairDialog(): void {
         <div class="placeholder-text">暂无设备</div>
         <div class="placeholder-hint">等待设备连接...</div>
       </div>
+      <div v-else-if="!visible.length" class="grid-placeholder">没有匹配的设备</div>
       <DeviceCard
-        v-for="device in devices"
+        v-for="device in visible"
+        :group="groups.get(device.serial)"
+        @group="setGroup(device.serial, $event)"
         :key="device.serial"
         :device="device"
       />
@@ -285,7 +341,7 @@ function closePairDialog(): void {
 .device-grid-wrapper {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: 12px;
 }
 
 .connect-section {
@@ -300,12 +356,14 @@ function closePairDialog(): void {
 }
 
 .connect-input-group {
+  min-width: 0;
   display: flex;
   gap: 8px;
   flex: 1;
 }
 
 .connect-input {
+  min-width: 0;
   flex: 1;
   padding: 10px 14px;
   border-radius: 8px;
@@ -344,8 +402,8 @@ function closePairDialog(): void {
   padding: 10px 20px;
   border-radius: 8px;
   border: 1px solid var(--accent);
-  background: rgba(0, 240, 255, 0.1);
-  color: var(--accent);
+  background: var(--accent);
+  color: var(--bg-primary);
   font-family: inherit;
   font-size: 13px;
   font-weight: 500;
@@ -355,21 +413,23 @@ function closePairDialog(): void {
 }
 
 .btn-connect:hover:not(:disabled) {
-  background: rgba(0, 240, 255, 0.2);
+  filter: brightness(1.1);
   box-shadow: 0 0 16px rgba(0, 240, 255, 0.15);
 }
 
 .btn-connect:disabled {
-  opacity: 0.4;
+  background: var(--accent-dim);
+  color: var(--text-secondary);
+  border-color: var(--border-accent);
   cursor: not-allowed;
 }
 
 .btn-pair {
   padding: 10px 16px;
   border-radius: 8px;
-  border: 1px solid var(--warning);
-  background: rgba(245, 158, 11, 0.1);
-  color: var(--warning);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  color: var(--text-primary);
   font-family: inherit;
   font-size: 13px;
   font-weight: 500;
@@ -379,7 +439,7 @@ function closePairDialog(): void {
 }
 
 .btn-pair:hover {
-  background: rgba(245, 158, 11, 0.2);
+  border-color: var(--accent);
 }
 
 .connect-error {
@@ -397,7 +457,7 @@ function closePairDialog(): void {
 /* ── 设备网格 ── */
 .device-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 248px), 1fr));
   gap: 16px;
 }
 
@@ -429,10 +489,11 @@ function closePairDialog(): void {
 }
 
 .pair-panel {
-  width: 420px;
+  width: min(420px, 94vw);
+  max-height: 92dvh;
   display: flex;
   flex-direction: column;
-  overflow: hidden;
+  overflow: auto;
 }
 
 .pair-header {
@@ -504,6 +565,7 @@ function closePairDialog(): void {
 }
 
 .pair-input {
+  min-width: 0;
   padding: 10px 14px;
   border-radius: 6px;
   border: 1px solid var(--border);
@@ -577,4 +639,33 @@ function closePairDialog(): void {
 
 .btn-pair-submit:hover:not(:disabled) { opacity: 0.9; }
 .btn-pair-submit:disabled { opacity: 0.4; cursor: not-allowed; }
+
+@media (max-width: 680px) {
+  .connect-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 84px;
+  }
+
+  .connect-input-group { display: contents; }
+  .connect-input { width: 100%; }
+  .btn-connect { justify-content: center; }
+}
+
+.filters {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(110px, 16%));
+  gap: 8px;
+}
+.filters input, .filters select {
+  min-width: 0;
+  padding: 8px 12px;
+  font-size: 13px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+@media (max-width: 600px) {
+  .filters { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .filters input { grid-column: 1 / -1; }
+}
 </style>

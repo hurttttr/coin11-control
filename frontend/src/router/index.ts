@@ -20,6 +20,12 @@ const routes: RouteRecordRaw[] = [
     meta: { title: '任务列表', icon: 'tasks' },
   },
   {
+    path: '/studio',
+    name: 'studio',
+    component: () => import('@/views/StudioView.vue'),
+    meta: { title: '脚本工作台', icon: 'studio' },
+  },
+  {
     path: '/updates',
     name: 'updates',
     component: () => import('@/views/UpdateView.vue'),

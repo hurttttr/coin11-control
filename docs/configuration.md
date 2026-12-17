@@ -24,6 +24,25 @@ API_AUTH_TOKEN=
 LOG_LEVEL=INFO
 ```
 
+## 运行数据目录
+
+源码运行默认使用仓库根目录下的 `data/`。Docker 默认使用容器内的 `/app/data`，两套 Compose 配置均保留 `./coin11-data:/app/data`，已有部署无需移动挂载目录。脚本仓库和按需安装的依赖继续使用各自的目录设置。
+
+| 文件或目录 | 用途 | 可选环境变量 |
+|---|---|---|
+| `auto_task_settings.json` | 自动分配的任务 | `AUTO_TASK_SETTINGS_FILE` |
+| `auto_task_history.json` | 当日完成记录 | `AUTO_TASK_HISTORY_FILE` |
+| `task_runs.json` | 最近 500 次执行摘要 | `TASK_RUNS_FILE` |
+| `update_settings.json` | 脚本仓库与分支 | `UPDATE_SETTINGS_FILE` |
+| `network_settings.json` | 代理与加速设置 | `NETWORK_SETTINGS_FILE` |
+| `studio/` | 工作台规则版本 | 跟随当日完成记录所在目录 |
+
+- 可在根目录的 `.env` 中设置 `COIN11_DATA_DIR`。同名进程环境变量优先，单文件路径优先于统一目录，相对路径从项目根目录解析。修改后重启服务。
+- 兼容旧部署，指定自动任务配置文件时，当日完成记录默认与它同目录。执行摘要和工作台规则默认跟随当日完成记录。单文件路径可单独覆盖。
+- 源码版首次使用默认目录时，启动过程会复制根目录已有的上述 JSON 文件及 `studio/*.json`，跳过已存在的目标并保留源文件。也可在根目录运行 `python -m app.core.data_paths` 提前导入。确认读取正常后，可把根目录旧文件移到备份目录，避免删除新文件后旧配置再次被导入。
+- 自定义数据目录不会自动导入根目录的文件。切换目录前请停止服务并把所需数据复制到新目录。Docker 改用其他路径时，需同时挂载可写的持久卷。
+- `data/` 和 `coin11-data/` 均已排除在 Git 和 Docker 构建上下文之外。备份时请单独保存运行数据。
+
 ## 任务与截图调优
 
 | 变量 | 默认值 | 说明 |

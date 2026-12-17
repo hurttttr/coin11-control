@@ -26,6 +26,7 @@ import UpdateBanner from '@/components/common/UpdateBanner.vue'
 }
 
 .main-content {
+  min-width: 0;
   margin-left: var(--sidebar-width);
   flex: 1;
   display: flex;
@@ -48,5 +49,9 @@ import UpdateBanner from '@/components/common/UpdateBanner.vue'
 .fade-enter-from,
 .fade-leave-to {
   opacity: 0;
+}
+
+@media (max-width: 680px) {
+  .main-content { margin-left: 0; padding-top: 62px; }
 }
 </style>

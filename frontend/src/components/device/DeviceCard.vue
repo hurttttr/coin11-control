@@ -6,10 +6,21 @@ import StatusIndicator from '@/components/common/StatusIndicator.vue'
 
 const props = defineProps<{
   device: DeviceInfo
+  group?: string
 }>()
+const emit = defineEmits<{ group: [name: string] }>()
 
 const deviceStore = useDeviceStore()
 const disconnecting = ref(false)
+const reconnecting = ref(false)
+
+async function reconnect() {
+  reconnecting.value = true
+  try {
+    await deviceStore.connectDevice(props.device.serial)
+  } catch { /* 设备列表页统一展示错误 */ }
+  finally { reconnecting.value = false }
+}
 
 /**
  * 详情页路径。沿用原先 router.push(`/device/${serial}`) 的字符串形式，
@@ -49,6 +60,12 @@ async function handleDisconnect(): Promise<void> {
           {{ device.status === 'online' ? '在线' : device.status === 'busy' ? '忙碌' : '离线' }}
         </span>
       </div>
+      <input
+        :value="group" class="group-input" list="device-groups" placeholder="＋ 分组"
+        :aria-label="device.serial + ' 的分组'" maxlength="24" title="输入或选择分组，清空可移除"
+        @change="emit('group', ($event.target as HTMLInputElement).value)"
+        @keydown.enter="($event.target as HTMLInputElement).blur()"
+      />
       <div class="connection-type">
         <!-- USB 图标 -->
         <svg v-if="device.connection_type === 'usb'" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
@@ -78,6 +95,7 @@ async function handleDisconnect(): Promise<void> {
       </div>
       <div class="footer-actions">
         <button
+          v-if="device.status !== 'offline'"
           type="button"
           class="btn-disconnect"
           :disabled="disconnecting"
@@ -86,6 +104,10 @@ async function handleDisconnect(): Promise<void> {
           @click="handleDisconnect"
         >
           {{ disconnecting ? '...' : '断开' }}
+        </button>
+        <button v-if="device.status === 'offline' && device.connection_type === 'wifi'"
+          class="btn-reconnect" :disabled="reconnecting" @click="reconnect">
+          重新连接
         </button>
         <span class="footer-arrow">→</span>
       </div>
@@ -117,15 +139,13 @@ async function handleDisconnect(): Promise<void> {
 /* 键盘焦点落在覆盖链接上时，在整张卡片外缘显示焦点环 */
 .card-link:focus-visible {
   outline: 2px solid var(--accent);
-  outline-offset: 2px;
+  outline-offset: -3px;
 }
 
 /*
-  「断开」按钮与右下箭头必须叠在 .card-link 之上，
-  否则会被覆盖层拦截点击（原实现靠 event.stopPropagation() 阻止冒泡，
-  改为层叠顺序隔离后不再需要）。
+  只有断开按钮需要拦截点击，箭头和留白仍由详情链接响应。
 */
-.footer-actions {
+.btn-disconnect {
   position: relative;
   z-index: 2;
 }
@@ -165,7 +185,8 @@ async function handleDisconnect(): Promise<void> {
 }
 
 .card-body {
-  padding: 16px;
+  overflow-wrap: anywhere;
+  padding: 12px 16px;
   flex: 1;
 }
 
@@ -178,9 +199,9 @@ async function handleDisconnect(): Promise<void> {
 }
 
 .device-serial {
-  font-size: 14px;
+  font-size: 13px;
   color: var(--text-muted);
-  font-family: inherit;
+  font-family: Consolas, monospace;
 }
 
 .card-footer {
@@ -189,7 +210,7 @@ async function handleDisconnect(): Promise<void> {
   justify-content: space-between;
   padding: 10px 16px;
   border-top: 1px solid var(--border);
-  background: rgba(0, 0, 0, 0.15);
+  background: var(--bg-secondary);
 }
 
 .footer-left {
@@ -221,6 +242,7 @@ async function handleDisconnect(): Promise<void> {
   font-family: inherit;
 }
 
+.device-card:focus-within .btn-disconnect,
 .device-card:hover .btn-disconnect {
   opacity: 1;
 }
@@ -235,13 +257,34 @@ async function handleDisconnect(): Promise<void> {
 }
 
 .footer-arrow {
-  font-size: 14px;
+  pointer-events: none;
+  font-size: 18px;
   color: var(--accent);
-  opacity: 0;
+  opacity: 0.65;
   transition: opacity 0.2s;
 }
 
 .device-card:hover .footer-arrow {
   opacity: 1;
 }
+
+@media (hover: none) {
+  .btn-disconnect { opacity: 1; padding: 5px 10px; }
+}
+
+.group-input, .btn-reconnect {
+  position: relative;
+  z-index: 2;
+  font-size: 12px;
+  color: var(--accent);
+}
+.group-input {
+  width: 40%;
+  min-width: 0;
+  text-overflow: ellipsis;
+  text-align: center;
+}
+.group-input::placeholder { color: var(--text-muted); }
+.btn-reconnect { cursor: pointer; }
+
 </style>

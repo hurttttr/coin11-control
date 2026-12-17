@@ -95,3 +95,19 @@ async def test_run_once_failure_does_not_raise(monkeypatch):
     assert await conn.run_once() == []
     # 失败地址记入 _last_failed，下一轮不再重复打日志（但依然会重试连接）
     assert "192.168.31.244:42171" in conn._last_failed
+
+
+async def test_retry_backoff_and_manual_pause(monkeypatch):
+    fake = _FakeDM(REAL_OUTPUT, online=[], connect_ok=False)
+    monkeypatch.setattr(mr, "device_manager", fake)
+    conn = mr.MdnsReconnector()
+    addr = "192.168.31.244:42171"
+    await conn.run_once()
+    await conn.run_once()
+    assert fake.calls.count(("connect", addr)) == 1
+    conn.pause(addr)
+    fake.connect_ok = True
+    assert await conn.run_once() == []
+    conn.resume(addr)
+    assert await conn.run_once() == [addr]
+    assert not conn._retry

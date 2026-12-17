@@ -51,7 +51,10 @@ async def start_queue(device_id: str):
     启动队列执行
     自动集成 WebSocket 日志推送、状态推送和截图流（统一由 queue_control 负责）
     """
-    started = await start_device_queue(device_id)
+    try:
+        started = await start_device_queue(device_id)
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     if not started:
         raise HTTPException(status_code=400, detail="队列已在运行中")
 

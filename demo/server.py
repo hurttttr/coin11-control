@@ -18,6 +18,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
+import json
 import math
 import random
 import time
@@ -378,6 +379,16 @@ def scripts() -> list[dict]:
     return SCRIPTS
 
 
+@app.get("/api/tasks/history")
+def history() -> list[dict]:
+    return [
+        {"device_id": t["device_id"], "script_name": t["script_name"], "status": t["status"],
+         "finished_at": t["created_at"], "duration": 26 if t["status"] == "completed" else 5,
+         "attempt": 1}
+        for tasks in QUEUES.values() for t in tasks if t["status"] in ("completed", "failed")
+    ]
+
+
 @app.get("/api/tasks")
 def tasks() -> list[dict]:
     return all_queues()
@@ -502,7 +513,7 @@ def update_status() -> dict:
         "dirty": False,
         "dirty_files": [],
         "deployment": "docker",
-        "app_version": "0.4.4",
+        "app_version": json.loads((Path(__file__).resolve().parents[1] / "frontend/package.json").read_text(encoding="utf-8"))["version"],
         "repo_status": "ok",
         "repo_error": "",
         "last_checked_at": datetime.now().isoformat(timespec="seconds"),

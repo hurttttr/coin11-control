@@ -1,5 +1,14 @@
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+
+const light = ref(document.documentElement.dataset.theme === 'light')
+function toggleTheme() {
+  light.value = !light.value
+  const theme = light.value ? 'light' : 'dark'
+  document.documentElement.dataset.theme = theme
+  try { localStorage.setItem('coin11:theme', theme) } catch { /* 仅本次生效 */ }
+}
 
 const route = useRoute()
 const router = useRouter()
@@ -14,10 +23,11 @@ interface NavItem {
 }
 
 const navItems: NavItem[] = [
-  { name: '仪表盘', path: '/', icon: '◈' },
-  { name: '任务列表', path: '/tasks', icon: '☰' },
-  { name: '脚本仓库', path: '/updates', icon: '⟳' },
-  { name: '设置', path: '/settings', icon: '⚙' },
+  { name: '仪表盘', path: '/', icon: 'M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z' },
+  { name: '任务列表', path: '/tasks', icon: 'M3 6l2 2 3-4 M11 6h10 M3 16l2 2 3-4 M11 16h10' },
+  { name: '脚本工作台', path: '/studio', icon: 'M3 4h7v6H3z M14 14h7v6h-7z M6.5 10v7H14 M14 4h7m-7 4h5' },
+  { name: '脚本仓库', path: '/updates', icon: 'M3 5h7l2 3h9v12H3z M10 12l-2 2 2 2 M14 12l2 2-2 2' },
+  { name: '设置', path: '/settings', icon: 'M3 7h4m4 0h10M3 17h10m4 0h4 M11 7a2 2 0 1 1-4 0 2 2 0 1 1 4 0 M17 17a2 2 0 1 1-4 0 2 2 0 1 1 4 0' },
 ]
 
 const isActive = (item: NavItem) => {
@@ -45,13 +55,27 @@ function navigate(item: NavItem): void {
         v-for="item in navItems"
         :key="item.path"
         :class="['nav-item', { active: isActive(item) }]"
+        :aria-current="isActive(item) ? 'page' : undefined"
         :title="item.name"
         :aria-label="item.name"
         @click="navigate(item)"
       >
-        <span class="nav-icon">{{ item.icon }}</span>
+        <svg class="nav-icon" aria-hidden="true" width="19" height="19" viewBox="0 0 24 24"
+          fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <path :d="item.icon" />
+        </svg>
         <span class="nav-label">{{ item.name }}</span>
         <span v-if="isActive(item)" class="nav-indicator" />
+      </button>
+      <button class="nav-item theme-toggle" @click="toggleTheme" :aria-label="light ? '切换到深色' : '切换到浅色'">
+        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true">
+          <path v-if="light" d="M21 13A9 9 0 0 1 11 3a9 9 0 1 0 10 10Z" />
+          <g v-else>
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 1v3m0 16v3M1 12h3m16 0h3M4 4l2 2m12 12 2 2M4 20l2-2M18 6l2-2" />
+          </g>
+        </svg>
+        <span class="nav-label">{{ light ? '深色' : '浅色' }}</span>
       </button>
     </div>
 
@@ -65,7 +89,7 @@ function navigate(item: NavItem): void {
 .side-nav {
   width: var(--sidebar-width);
   height: 100vh;
-  background: #0d1225;
+  background: var(--bg-secondary);
   border-right: 1px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -223,5 +247,30 @@ function navigate(item: NavItem): void {
     padding: 12px 0;
     text-align: center;
   }
+}
+
+@media (max-width: 680px) {
+  .side-nav {
+    width: 100%;
+    height: 62px;
+    border-bottom: 1px solid var(--border);
+    border-right: none;
+  }
+
+  .nav-header, .nav-footer { display: none; }
+  .nav-items { flex-direction: row; padding: 5px; }
+  .nav-item { flex-direction: column; gap: 2px; padding: 3px 0; line-height: 1.4; }
+  .nav-label { display: block; font-size: 12px; }
+  .nav-item { min-width: 0; }
+  .nav-label { white-space: nowrap; }
+  .nav-item[aria-label="脚本工作台"] { flex-grow: 1.5; }
+}
+@media (max-width: 410px) {
+  .nav-items { gap: 0; }
+  .nav-label { font-size: 10px; }
+}
+
+@media (min-width: 681px) {
+  .theme-toggle { margin-top: auto; }
 }
 </style>

@@ -52,8 +52,6 @@ watch(
     if (!newId || newId === deviceId.value) return
     const oldId = deviceId.value
     wsStore.disconnect(oldId)
-    // 清理旧设备已注入历史日志的任务标记，防止切回时因去重而无法重新回放
-    wsStore.clearSeeds(oldId)
     deviceId.value = newId as string
     wsStore.connect(deviceId.value)
     loadDevice(deviceId.value)
@@ -61,7 +59,6 @@ watch(
 )
 
 onUnmounted(() => {
-  wsStore.clearSeeds(deviceId.value)
   wsStore.disconnect(deviceId.value)
 })
 
@@ -91,6 +88,7 @@ function retryLoad(): void {
         </div>
       </div>
       <div class="header-meta" v-if="device">
+        <router-link class="meta-tag" :to="{ path: '/studio', query: { device: deviceId } }">脚本工作台 →</router-link>
         <span class="meta-tag">Android {{ device.android_version }}</span>
         <span class="meta-tag">{{ device.connection_type === 'usb' ? 'USB' : 'WiFi' }}</span>
       </div>
@@ -169,10 +167,10 @@ function retryLoad(): void {
   gap: 10px;
 }
 
-/* .page-subtitle 基础样式见 global.css；本页字号略大且需继承等宽字体。 */
+/* 设备序列号使用等宽字体。 */
 .page-subtitle {
   font-size: 14px;
-  font-family: inherit;
+  font-family: Consolas, monospace;
 }
 
 .header-meta {
@@ -293,5 +291,11 @@ function retryLoad(): void {
   color: var(--text-secondary);
   text-transform: uppercase;
   letter-spacing: 0.5px;
+}
+
+@media (max-width: 680px) {
+  .page-header, .header-left { flex-direction: column; gap: 8px; }
+  .page-title { flex-wrap: wrap; }
+  .header-left { overflow-wrap: anywhere; }
 }
 </style>

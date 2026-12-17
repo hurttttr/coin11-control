@@ -168,10 +168,7 @@ class DeviceManager:
         """
         stdout, stderr, rc = await self._run_adb("connect", address, timeout=15)
         msg = stdout.strip() or stderr.strip()
-        success = (
-            "connected" in msg.lower()
-            or "already connected" in msg.lower()
-        )
+        success = rc == 0 and msg.lower().startswith(("connected to ", "already connected to "))
         # 设备拓扑已变化，作废缓存 —— 否则前端连接成功后立刻 fetchDevices
         # 会在 TTL 内拿到不含新设备的陈旧列表
         self.clear_devices_cache()
@@ -186,12 +183,12 @@ class DeviceManager:
         断开设备连接
         执行 adb disconnect <serial>
         """
-        stdout, stderr, _ = await self._run_adb("disconnect", serial, timeout=10)
+        stdout, stderr, rc = await self._run_adb("disconnect", serial, timeout=10)
         msg = stdout.strip() or stderr.strip() or "已断开"
         # 设备拓扑已变化，作废缓存
         self.clear_devices_cache()
         return {
-            "success": True,
+            "success": rc == 0 and not msg.lower().startswith(("error", "failed", "cannot")),
             "message": msg,
         }
 

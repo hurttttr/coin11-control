@@ -1,7 +1,7 @@
 """网络与加速设置 —— 代理 / GitHub 镜像 / pip 镜像。
 
-统一持久化到 JSON（默认项目根目录 network_settings.json，
-Docker 下由 NETWORK_SETTINGS_FILE=/app/data/network_settings.json 指到持久卷），
+统一持久化到 JSON（默认 data/network_settings.json，
+Docker 下默认使用 /app/data 持久卷），
 被三处消费：
 
 - git_ops：所有 git 子进程带上 HTTP(S)_PROXY/NO_PROXY，并把 github.com 地址
@@ -23,16 +23,9 @@ import re
 from copy import deepcopy
 from urllib.parse import urlparse
 
-logger = logging.getLogger(__name__)
+from app.core.data_paths import data_file
 
-# 配置文件路径（可用环境变量覆盖，便于测试隔离；默认: 项目根目录 network_settings.json）
-SETTINGS_FILE = os.environ.get(
-    "NETWORK_SETTINGS_FILE",
-    os.path.join(
-        os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
-        "network_settings.json",
-    ),
-)
+logger = logging.getLogger(__name__)
 
 # 默认排除内网地址：走代理反而连不上局域网里的手机 / NAS
 DEFAULT_NO_PROXY = "localhost,127.0.0.1,::1,host.docker.internal"
@@ -172,7 +165,7 @@ class NetworkSettingsStore:
 
     def _settings_file(self) -> str:
         """运行时读取路径：Docker / 测试会在进程启动后设置 NETWORK_SETTINGS_FILE。"""
-        return os.environ.get("NETWORK_SETTINGS_FILE") or SETTINGS_FILE
+        return str(data_file("network_settings.json"))
 
     def _load(self) -> dict:
         path = self._settings_file()

@@ -139,11 +139,9 @@ RUN --mount=type=cache,target=/root/.cache/pip,sharing=locked \
 # 必须先建用户，再 chown —— 否则 chown 会因用户不存在而使构建失败。
 RUN useradd --create-home --uid 10001 app
 
-# 复制后端代码。注意 frontend/ 必须留在 build context 里（stage 1 要用），
-# 所以不能在 .dockerignore 里排除它 —— 这里复制后显式删掉前端源码，
-# 后端镜像只需要 stage 1 产出的 frontend-dist/。
-COPY . ./
-RUN rm -rf frontend
+# 运行阶段只复制后端包。依赖清单已在上面的安装步骤复制。
+COPY pyproject.toml ./
+COPY app/ ./app/
 
 # 复制前端构建产物到 /app/frontend-dist。
 # 注意：vite outDir = ../frontend-dist（相对 WORKDIR /app/frontend），
@@ -188,9 +186,7 @@ ENV HOST=0.0.0.0 \
     PORT=8000 \
     ADB_PATH=adb \
     COIN11_TB_PATH=/app/data/coin11_tb \
-    AUTO_TASK_SETTINGS_FILE=/app/data/auto_task_settings.json \
-    UPDATE_SETTINGS_FILE=/app/data/update_settings.json \
-    NETWORK_SETTINGS_FILE=/app/data/network_settings.json \
+    COIN11_DATA_DIR=/app/data \
     COIN11_DEPLOYMENT=docker \
     RUNTIME_DEPS_DIR=/app/data/py-deps \
     RUNTIME_DEPS_AUTO_INSTALL=1

@@ -9,6 +9,7 @@ from pydantic import BaseModel, Field
 from app.api.v1.deps import router as deps_router
 from app.api.v1.devices import router as devices_router
 from app.api.v1.network import router as network_router
+from app.api.v1.studio import router as studio_router
 from app.api.v1.tasks import router as tasks_router
 from app.api.v1.update import router as update_router
 from app.schemas.device import BatchDeviceRequest, BatchTaskCreateRequest
@@ -27,6 +28,7 @@ router.include_router(tasks_router)
 router.include_router(update_router)
 router.include_router(deps_router)
 router.include_router(network_router)
+router.include_router(studio_router)
 
 
 @router.get("/scripts")
@@ -36,15 +38,20 @@ async def list_available_scripts():
 
 
 @router.get("/tasks")
-async def list_all_tasks():
+async def list_all_tasks(include_log: bool = True):
     """获取所有设备的任务队列汇总"""
     result = []
     devices = await device_manager.get_devices()
     for device in devices:
         serial = device["serial"]
-        tasks = await task_engine.get_queue(serial)
+        tasks = await task_engine.get_queue(serial, include_log=include_log)
         result.append({"device_id": serial, "tasks": tasks})
     return result
+
+
+@router.get("/tasks/history")
+async def task_runs():
+    return list(task_engine.history.rows)
 
 
 @router.post("/tasks/batch-enqueue", status_code=201)

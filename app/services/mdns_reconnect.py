@@ -12,7 +12,7 @@ adb 自带 mDNS 自动连接（配合 `_adb-tls-connect._tcp` 广播）在桌面
 只是"自动发起连接"这一步没发生。
 
 本模块用最笨但确定的方式补上这一步：周期扫描 mDNS 服务列表，对尚未出现在
-`adb devices` 里的地址执行一次 `adb connect`。不缓存任何状态、不依赖 adb 内部实现，
+`adb devices` 里的地址执行一次 `adb connect`。失败时退避重试，手动断开的地址暂停补连，
 每轮都以 adb 的实际设备列表为准，因此换网 / 端口变化 / 重连都能自愈。
 
 顺带产生一个副作用（正是我们想要的）：连接串是 `IP:端口` 形式，设备 ID 不再是
@@ -22,6 +22,7 @@ adb 自带 mDNS 自动连接（配合 `_adb-tls-connect._tcp` 广播）在桌面
 import asyncio
 import logging
 import re
+import time
 
 from app.services.device_manager import device_manager
 
@@ -54,8 +55,16 @@ class MdnsReconnector:
     def __init__(self, interval: float = 10.0):
         self.interval = interval
         self._task: asyncio.Task | None = None
-        # 上一轮已尝试过但失败的地址 → 结果，避免每轮刷同一条失败日志
         self._last_failed: set[str] = set()
+        self._retry: dict[str, tuple[int, float]] = {}
+        self._paused: set[str] = set()
+
+    def pause(self, address: str) -> None:
+        self._paused.add(address)
+
+    def resume(self, address: str) -> None:
+        self._paused.discard(address)
+        self._retry.pop(address, None)
 
     async def start(self) -> None:
         if self._task is not None:
@@ -94,28 +103,34 @@ class MdnsReconnector:
             return []
 
         candidates = parse_mdns_connect_addrs(stdout)
-        if not candidates:
-            return []
-
-        # 以 adb 实际设备列表为准：已经有同名串（IP:端口）就跳过
-        devices = await device_manager.get_devices()
+        devices = await device_manager.get_devices() if candidates else []
         online = {d["serial"] for d in devices}
-        pending = [addr for addr in candidates if addr not in online]
-        if not pending:
-            self._last_failed.clear()
-            return []
-
+        pending = [addr for addr in candidates if addr not in online and addr not in self._paused]
+        self._last_failed.intersection_update(pending)
+        self._retry = {addr: self._retry[addr] for addr in pending if addr in self._retry}
         connected: list[str] = []
         for addr in pending:
+            failures, until = self._retry.get(addr, (0, 0.0))
+            if time.monotonic() < until or addr in self._paused:
+                continue
             out, err, rc = await device_manager.run_adb("connect", addr, timeout=8)
             text = f"{out} {err}".strip()
-            if rc == 0 and text.startswith("connected"):
+            if addr in self._paused:
+                if rc == 0:
+                    await device_manager.disconnect_device(addr)
+                continue
+            if rc == 0 and text.startswith(("connected", "already connected")):
+                self._retry.pop(addr, None)
                 connected.append(addr)
                 self._last_failed.discard(addr)
                 logger.info("mDNS 补连成功: %s", addr)
                 # 设备列表缓存要作废，前端下一次轮询立刻能看到
                 device_manager.clear_devices_cache()
-            elif addr not in self._last_failed:
+            else:
+                delay = min(300.0, self.interval * 2 ** min(failures, 6))
+                self._retry[addr] = (failures + 1, time.monotonic() + delay)
+                if addr in self._last_failed:
+                    continue
                 # 失败只记一次，避免每 10 秒刷同一条
                 self._last_failed.add(addr)
                 logger.debug("mDNS 补连未成功: %s (%s)", addr, text or f"rc={rc}")

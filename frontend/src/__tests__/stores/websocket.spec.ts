@@ -27,6 +27,16 @@ describe('useWebSocketStore', () => {
     setActivePinia(pinia)
   })
 
+  it('bounds replay keys and releases screenshots and logs on disconnect', () => {
+    const store = useWebSocketStore()
+    for (let i = 0; i <= MAX_LOG_MESSAGES; i++) store.seedLog('dev1', 'task', String(i))
+    store.receiveMessage('dev1', { type: 'screenshot', device_id: 'dev1', data: 'frame' })
+    expect(store.seededLines.get('dev1')?.size).toBe(MAX_LOG_MESSAGES)
+    store.disconnect('dev1')
+    expect(store.channels.has('dev1')).toBe(false)
+    expect(store.seededLines.has('dev1')).toBe(false)
+  })
+
   describe('receiveMessage', () => {
     it('stores log messages in order', () => {
       const store = useWebSocketStore()
@@ -323,6 +333,32 @@ describe('useWebSocketStore', () => {
   })
 
   describe('connection lifecycle', () => {
+    it('sends the plain text heartbeat expected by the device endpoint', async () => {
+      vi.useFakeTimers()
+      const send = vi.fn()
+      class Socket {
+        static OPEN = 1
+        readyState = Socket.OPEN
+        send = send
+        close = vi.fn()
+        onopen?: () => void
+        constructor() { queueMicrotask(() => this.onopen?.()) }
+      }
+      vi.stubGlobal('WebSocket', Socket)
+      vi.stubEnv('VITE_WS_TOKEN', 'test')
+      const store = useWebSocketStore()
+      try {
+        store.connect('dev1')
+        await vi.advanceTimersByTimeAsync(30000)
+        expect(send).toHaveBeenCalledWith('ping')
+      } finally {
+        store.disconnectAll()
+        vi.unstubAllEnvs()
+        vi.unstubAllGlobals()
+        vi.useRealTimers()
+      }
+    })
+
     it('isConnected reflects connected devices set', () => {
       const store = useWebSocketStore()
       expect(store.isConnected('dev1')).toBe(false)

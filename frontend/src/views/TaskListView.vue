@@ -5,6 +5,8 @@ import { useTaskStore } from '@/stores/tasks'
 import { taskStatusBadge } from '@/utils/taskStatus'
 import BatchTaskDialog from '@/components/task/BatchTaskDialog.vue'
 import BatchDeviceDialog from '@/components/task/BatchDeviceDialog.vue'
+import { useTaskEvents } from '@/composables/useTaskEvents'
+import RunHistory from '@/components/task/RunHistory.vue'
 import ErrorBanner from '@/components/common/ErrorBanner.vue'
 
 const taskStore = useTaskStore()
@@ -22,9 +24,11 @@ function handleRemoveTask(deviceId: string, taskId: string): void {
   taskStore.removeTask(deviceId, taskId)
 }
 
-function handleRefresh(): void {
-  taskStore.fetchTasks()
+const historyPanel = ref<InstanceType<typeof RunHistory>>()
+async function handleRefresh() {
+  await Promise.all([taskStore.fetchTasks(), historyPanel.value?.refresh()])
 }
+const live = useTaskEvents(handleRefresh)
 </script>
 
 <template>
@@ -33,7 +37,7 @@ function handleRefresh(): void {
     <div class="page-header">
       <div>
         <h1 class="page-title">任务列表</h1>
-        <p class="page-subtitle">全局任务队列管理</p>
+        <p class="page-subtitle">全局队列 · {{ live ? '实时同步' : '每 10 秒刷新' }}</p>
       </div>
       <div class="header-actions">
         <div class="stats">
@@ -65,6 +69,8 @@ function handleRefresh(): void {
       :retrying="loading"
       @retry="handleRefresh"
     />
+
+    <RunHistory ref="historyPanel" />
 
     <!-- Task Queues -->
     <div class="task-queues">
@@ -161,18 +167,22 @@ function handleRefresh(): void {
   gap: 24px;
 }
 
-/* .page-header / .page-title / .page-subtitle 见 global.css（本页无差异） */
+.page-header {
+  flex-wrap: wrap;
+  gap: 12px;
+}
 
 .header-actions {
   display: flex;
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
-  flex-shrink: 0;
+  max-width: 100%;
 }
 
 .stats {
   display: flex;
+  flex-wrap: wrap;
   gap: 12px;
   font-size: 12px;
 }
@@ -226,7 +236,7 @@ function handleRefresh(): void {
   justify-content: space-between;
   padding: 12px 16px;
   border-bottom: 1px solid var(--border);
-  background: rgba(0, 0, 0, 0.15);
+  background: var(--bg-secondary);
 }
 
 .queue-device {
@@ -249,7 +259,7 @@ function handleRefresh(): void {
 
 /* 任务行（.task-list / .task-item / .task-badge / .badge-* / .task-info /
    .task-script / .task-meta / .task-time）与 .btn-remove 见 global.css。
-   本页取值与全局基础版完全一致，无需覆盖。 */
+   窄屏下将时间和操作移到第二行。 */
 
 .btn-batch {
   padding: 8px 14px;
@@ -288,5 +298,18 @@ function handleRefresh(): void {
 .btn-batch-stop:hover {
   background: var(--error);
   color: #fff;
+}
+
+@media (max-width: 600px) {
+  .header-actions {
+    display: grid;
+    width: 100%;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .stats { grid-column: 1 / -1; justify-content: space-between; gap: 6px; }
+  .task-item { flex-wrap: wrap; gap: 6px; }
+  .task-meta { width: 100%; justify-content: space-between; }
+  .task-script, .queue-device { overflow-wrap: anywhere; }
 }
 </style>

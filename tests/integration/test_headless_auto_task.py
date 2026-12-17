@@ -11,24 +11,14 @@
 本测试刻意不调用 GET /api/devices（那是旧的轮询触发路径），只通过
 GET /api/devices/{serial}/queue 观察结果。
 
-注意: 不使用 pytest 的 tmp_path fixture —— 沙箱/CI 环境禁止跨进程删除目录，
-临时目录由本测试进程自建自删（按 pid 隔离）。
+测试所需的 ADB 替身及脚本均由 pytest 按用例隔离。
 """
 import json
 import os
-import shutil
 import sys
 import time
 
 import pytest
-
-# 必须在导入 app 模块之前执行: 把临时目录重定向到工作区内，
-# 保证 fake adb 与 launcher 临时脚本可写（沙箱可能禁止写系统 TEMP）。
-_WORKSPACE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_TMP = os.path.join(_WORKSPACE, ".test-tmp")
-os.makedirs(_TMP, exist_ok=True)
-os.environ["TMP"] = _TMP
-os.environ["TEMP"] = _TMP
 
 FAKE_SERIAL = "FAKE-TEST-DEVICE"
 AUTO_TASKS = ["test.py", "淘宝芭芭农场.py"]
@@ -72,15 +62,9 @@ def _setup_environment(tmp: str) -> dict:
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="假 ADB 使用 .cmd 可执行文件，仅 Windows")
-def test_headless_auto_task_trigger():
-    # 本进程私有临时目录（同进程创建/删除，避免跨进程删除被沙箱拒绝）
-    test_dir = os.path.join(_TMP, f"headless_{os.getpid()}")
-    shutil.rmtree(test_dir, ignore_errors=True)
-    os.makedirs(test_dir, exist_ok=True)
-
-    env = _setup_environment(test_dir)
-    for key, value in env.items():
-        os.environ[key] = value
+def test_headless_auto_task_trigger(tmp_path, monkeypatch):
+    for key, value in _setup_environment(str(tmp_path)).items():
+        monkeypatch.setenv(key, value)
 
     try:
         # 首次导入 app（环境变量已就绪）；若本进程已被其他用例导入过，则重置设置缓存
@@ -88,10 +72,18 @@ def test_headless_auto_task_trigger():
 
         get_settings.cache_clear()
 
+        import app.main as main_mod
         from app.main import app
         from app.services.auto_task_runner import _auto_task_triggered
         from app.services.task_engine import task_engine
 
+        # 测试收集期间可能已经导入 main，替换其缓存的运行配置。
+        monkeypatch.setattr(main_mod, "settings", get_settings())
+
+        async def skip_clone(self):
+            return False
+
+        monkeypatch.setattr(main_mod.RepoManager, "ensure_repo", skip_clone)
         # 重置单例状态，保证用例可重复运行
         _auto_task_triggered.clear()
         for serial in list(task_engine._queues):
@@ -120,5 +112,4 @@ def test_headless_auto_task_trigger():
             names = [t["script_name"] for t in queue]
             assert names == AUTO_TASKS, f"自动任务脚本不符: {names}"
     finally:
-        # 释放生命周期资源后清理（best-effort）
-        shutil.rmtree(test_dir, ignore_errors=True)
+        get_settings.cache_clear()

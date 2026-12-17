@@ -21,6 +21,7 @@ const here = dirname(fileURLToPath(import.meta.url))
 const repoRoot = resolve(here, '..')
 const frontendDir = join(repoRoot, 'frontend')
 const outDir = join(here, '.site')
+const { version } = JSON.parse(readFileSync(join(frontendDir, 'package.json'), 'utf-8'))
 const base = process.env.PAGES_BASE || '/coin11-control/'
 
 console.log(`[pages] base=${base} out=${outDir}`)
@@ -47,7 +48,7 @@ if (build.status !== 0) {
 // 2. 注入 mock（经典 script，位于 head 内、模块脚本之前，保证先于应用执行）
 const indexPath = join(outDir, 'index.html')
 let html = readFileSync(indexPath, 'utf-8')
-const tag = `<script>window.__DEMO_BASE__=${JSON.stringify(base)};</script>\n    <script src="${base}mock.js"></script>`
+const tag = `<script>window.__DEMO_VERSION__=${JSON.stringify(version)};window.__DEMO_BASE__=${JSON.stringify(base)};</script>\n    <script src="${base}mock.js?v=${version}"></script>`
 if (!html.includes('mock.js')) {
   html = html.replace('</head>', `  ${tag}\n  </head>`)
   writeFileSync(indexPath, html, 'utf-8')

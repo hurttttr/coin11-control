@@ -69,6 +69,22 @@ describe('DeviceGrid.vue', () => {
       await wrapper.vm.$nextTick()
     }
 
+    it('网段前缀不能提交，连续回车只发起一次连接', async () => {
+      const requests = mockFetchRoutes(baseRoutes('192.168.1.'))
+      const wrapper = mount(DeviceGrid)
+      await settle(wrapper)
+      const host = wrapper.get('.connect-host-input')
+      expect(wrapper.get('.btn-connect').attributes('disabled')).toBeDefined()
+      await host.trigger('keyup.enter')
+      expect(bodyOf(requests, '/api/devices/connect')).toBeNull()
+
+      await host.setValue('192.168.1.123')
+      await Promise.all([host.trigger('keyup.enter'), host.trigger('keyup.enter')])
+      await settle(wrapper)
+      expect(requests.mock.calls.filter(([url]) => url === '/api/devices/connect')).toHaveLength(1)
+      wrapper.unmount()
+    })
+
     it('挂载后连接输入框预填网段前缀', async () => {
       mockFetchRoutes(baseRoutes('192.168.1.'))
       const wrapper = mount(DeviceGrid)

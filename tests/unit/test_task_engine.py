@@ -9,24 +9,15 @@
 5. 入队白名单校验（防回归）
 
 环境约定：不依赖真实 ADB / coin11-tb 仓库。
-- 使用工作区内的临时目录（.test-tmp/unit/...），避免沙箱禁止写系统 TEMP
+- 使用工作区内的临时目录（.test-tmp/...），避免沙箱禁止写系统 TEMP
 - 通过环境变量 COIN11_TB_PATH + get_settings.cache_clear() 重定向脚本目录
 """
 
 import asyncio
 import os
-import shutil
 import time
 
 import pytest
-
-# 必须在导入 app 之前执行：把临时目录重定向到工作区内，
-# 保证 launcher 临时脚本与假 coin11_tb 目录可写（沙箱可能禁止写系统 TEMP）。
-_WORKSPACE = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-_TEST_ROOT = os.path.join(_WORKSPACE, ".test-tmp", "unit")
-os.makedirs(_TEST_ROOT, exist_ok=True)
-os.environ["TMP"] = _TEST_ROOT
-os.environ["TEMP"] = _TEST_ROOT
 
 # 哑脚本内容（在伪 coin11_tb 目录中由 launcher 执行）
 SLEEP_FOREVER = '\n'.join([
@@ -54,10 +45,9 @@ FAKE_SCRIPTS = {
 
 
 @pytest.fixture()
-def engine(monkeypatch):
+def engine(monkeypatch, tmp_path):
     """构造独立 TaskEngine：伪 coin11_tb 目录 + 独立配置 + 小超时"""
-    test_dir = os.path.join(_TEST_ROOT, f"t_{os.getpid()}_{time.monotonic_ns()}")
-    os.makedirs(test_dir, exist_ok=True)
+    test_dir = str(tmp_path)
     tb_dir = os.path.join(test_dir, "coin11_tb")
     os.makedirs(tb_dir, exist_ok=True)
     for name, content in FAKE_SCRIPTS.items():
@@ -81,11 +71,11 @@ def engine(monkeypatch):
     eng = TaskEngine(task_timeout=None)  # 默认不限时；超时测试内单独设置
     yield eng
 
-    # 兜底：清理可能残留的临时 launcher/目录
+    # 释放本次执行的队列和配置缓存
     eng._queues.clear()
     eng._running.clear()
     eng._current_task.clear()
-    shutil.rmtree(test_dir, ignore_errors=True)
+    get_settings.cache_clear()
 
 
 async def _wait_until(cond, timeout=10.0, interval=0.05):
@@ -135,10 +125,11 @@ async def test_stop_queue_kills_subprocess(engine):
     t1 = await engine.enqueue(DEV, "sleep_forever.py")
     await engine.start_queue(DEV)
     await _wait_until(
-        lambda: engine._current_task.get(DEV) is t1 and t1.status == "running",
+        lambda: engine._current_task.get(DEV) is t1 and t1.status == "running"
+        and t1._process is not None,
         timeout=10.0,
     )
-    # 记录子进程 PID
+    # running 先于异步进程创建，等句柄就绪后再验证终止行为。
     assert t1._process is not None, "子进程句柄应已被记录"
     proc = t1._process
 
@@ -354,3 +345,71 @@ async def test_stop_queue_while_deps_installing_marks_failed(engine, monkeypatch
     assert t1.status == "failed", f"停止后任务应为 failed，实际 {t1.status}"
     assert t1.last_summary == "手动取消"
     assert engine._running.get(DEV) is None
+
+
+async def test_completed_run_persisted_and_removed_snapshot_skipped(engine):
+    from app.services.task_history import RunHistory
+
+    engine.history.load()
+    changed = asyncio.Event()
+    engine.listeners.add(changed)
+    first = await engine.enqueue("dev", "quick.py")
+    second = await engine.enqueue("dev", "quick.py")
+    assert changed.is_set()
+    changed.clear()
+    statuses = []
+
+    async def on_status(device, task_id, status):
+        statuses.append(status)
+        if status == "running":
+            await engine.dequeue(device, second.id)
+
+    await engine.start_queue("dev", status_callback=on_status)
+    await _wait_until(lambda: not engine.is_running("dev"))
+    await engine.history.flush()
+    assert statuses == ["running", "completed"]
+    assert first.finished_at and second.started_at is None
+    assert changed.is_set()
+    history = RunHistory()
+    history.load()
+    assert len(history.rows) == 1
+    assert history.rows[0]["status"] == "completed"
+    assert history.rows[0]["duration"] >= 0
+    assert "log" not in history.rows[0]
+    assert (await engine.get_queue("dev", include_log=False))[0]["log"] == ""
+
+
+async def test_repeated_task_ids_and_empty_queues(engine):
+    task = await engine.enqueue("dev", "quick.py")
+    assert await engine.reorder("dev", [task.id, task.id]) == [task]
+    await engine.dequeue("dev", task.id)
+    assert not engine._queues
+    assert not await engine.dequeue("unknown", "unknown")
+    assert not engine._queues
+
+
+async def test_stop_during_process_creation_waits_for_handle(engine, monkeypatch):
+    import threading
+
+    from app.services import task_engine as module
+
+    entered = threading.Event()
+    release = threading.Event()
+    original = module.create_launcher_script
+
+    def delayed_launcher(**kwargs):
+        entered.set()
+        release.wait(3)
+        return original(**kwargs)
+
+    monkeypatch.setattr(module, "create_launcher_script", delayed_launcher)
+    task = await engine.enqueue("slow-start", "sleep_forever.py")
+    await engine.start_queue("slow-start")
+    await _wait_until(entered.is_set)
+    stop = asyncio.create_task(engine.stop_queue("slow-start"))
+    await asyncio.sleep(0.05)
+    release.set()
+    await asyncio.wait_for(stop, timeout=10)
+    assert task._process is not None and task._process.poll() is not None
+    assert task.status == "failed"
+    assert len(engine.history.rows) == 1

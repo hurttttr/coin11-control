@@ -21,6 +21,8 @@ from app.core.config import get_settings
 from app.services.auto_task_history import auto_task_history
 from app.services.device_selector_patch import cleanup_launcher, create_launcher_script
 from app.services.runtime_deps import runtime_deps
+from app.services.studio import occupied, parse_stage
+from app.services.task_history import RunHistory
 
 logger = logging.getLogger(__name__)
 
@@ -56,6 +58,8 @@ class Task:
         self.started_at: str | None = None
         self.finished_at: str | None = None
         self.log_lines: deque[str] = deque(maxlen=self.MAX_LOG_LINES)
+        self.stages: deque[dict] = deque(maxlen=100)
+        self.studio_version: str | None = None
         # 当前任务对应的子进程句柄（由 _execute_task 填充，用于终止进程树）
         self._process: subprocess.Popen | None = None
         # 子进程是否以独立会话启动（POSIX 上决定能否用 killpg 整组终止）。
@@ -69,7 +73,7 @@ class Task:
         self.run_count = 0
         self.last_summary: str | None = None
 
-    def to_dict(self) -> dict:
+    def to_dict(self, *, include_log: bool = True) -> dict:
         """转换为可序列化的字典（与 TaskInfo schema 兼容）"""
         return {
             "id": self.id,
@@ -81,7 +85,7 @@ class Task:
             "created_at": self.created_at,
             "started_at": self.started_at,
             "finished_at": self.finished_at,
-            "log": "\n".join(list(self.log_lines)[-200:]),  # 保留最近 200 行（deque 不支持切片，先转 list）
+            "log": "\n".join(list(self.log_lines)[-200:]) if include_log else "",  # 保留最近 200 行（deque 不支持切片，先转 list）
         }
 
 
@@ -102,6 +106,8 @@ class TaskEngine:
         """
         self._timeout_override: float | None | _FromConfig = task_timeout
         self._idle_timeout_override: float | None | _FromConfig = task_idle_timeout
+        self.history = RunHistory()
+        self.listeners: set[asyncio.Event] = set()
         self._queues: dict[str, list[Task]] = defaultdict(list)
         self._running: dict[str, asyncio.Task | None] = {}
         self._current_task: dict[str, Task | None] = {}
@@ -170,6 +176,10 @@ class TaskEngine:
 
     # ---------- 队列管理 ----------
 
+    def _changed(self) -> None:
+        for event in self.listeners:
+            event.set()
+
     def is_running(self, device_id: str) -> bool:
         """该设备当前是否有队列在执行。
 
@@ -193,6 +203,7 @@ class TaskEngine:
         task = Task(device_id, safe_name, script_path)
         task.position = len(self._queues[device_id])
         self._queues[device_id].append(task)
+        self._changed()
         return task
 
     async def dequeue(self, device_id: str, task_id: str) -> bool:
@@ -201,40 +212,72 @@ class TaskEngine:
         if current and current.id == task_id and current.status == "running":
             raise ValueError("不能删除正在运行的任务，请先停止队列")
 
-        original_len = len(self._queues[device_id])
+        original_len = len(self._queues.get(device_id, []))
+        if not original_len:
+            return False
         self._queues[device_id] = [
             t for t in self._queues[device_id] if t.id != task_id
         ]
         # 重新计算 position
         for i, t in enumerate(self._queues[device_id]):
             t.position = i
-        return len(self._queues[device_id]) < original_len
+        removed = len(self._queues[device_id]) < original_len
+        if not self._queues[device_id]:
+            del self._queues[device_id]
+        if removed:
+            self._changed()
+        return removed
 
     async def reorder(self, device_id: str, order: list[str]) -> list[Task]:
         """按 task_id 列表重排队列"""
-        task_map = {t.id: t for t in self._queues[device_id]}
-        reordered = []
-        for tid in order:
-            if tid in task_map:
-                reordered.append(task_map[tid])
-        # 补回不在 order 中的任务
-        for t in self._queues[device_id]:
-            if t.id not in order:
-                reordered.append(t)
+        task_map = {t.id: t for t in self._queues.get(device_id, [])}
+        if not task_map:
+            return []
+        reordered = [task_map.pop(tid) for tid in order if tid in task_map]
+        reordered.extend(task_map.values())
         self._queues[device_id] = reordered
+        self._changed()
         for i, t in enumerate(self._queues[device_id]):
             t.position = i
         return self._queues[device_id]
 
-    async def get_queue(self, device_id: str) -> list[dict]:
+    async def get_queue(self, device_id: str, *, include_log: bool = True) -> list[dict]:
         """获取设备队列状态"""
         q = self._queues.get(device_id)
         if q is None:
             logger.debug("get_queue: device_id=%r 不在 _queues 中，返回空队列", device_id)
             return []
-        result = [t.to_dict() for t in q]
+        result = [t.to_dict(include_log=include_log) for t in q]
         logger.debug("get_queue: device_id=%r 共 %d 个任务", device_id, len(q))
         return result
+
+    def studio_trace(self, device_id: str, script: str) -> dict | None:
+        runs = [
+            t for t in self._queues.get(device_id, [])
+            if t.script_name == script and t.started_at
+        ]
+        if not runs:
+            return None
+        task = max(runs, key=lambda t: t.started_at or "")
+        elapsed = 0
+        if task.stages:
+            end = datetime.fromisoformat(task.finished_at) if task.finished_at else datetime.now()
+            elapsed = max(0, int((end - datetime.fromisoformat(task.stages[-1]["at"])).total_seconds()))
+        return {
+            "id": task.id, "status": task.status, "started": task.started_at,
+            "version": task.studio_version, "seconds": elapsed,
+            "stages": list(task.stages), "log": list(task.log_lines)[-60:],
+        }
+
+    def studio_busy(self, device_id: str) -> bool:
+        return self.is_running(device_id) or any(
+            t._termination_task and not t._termination_task.done()
+            for t in self._queues.get(device_id, [])
+        )
+
+    def active_script(self, device_id: str) -> str | None:
+        task = self._current_task.get(device_id)
+        return task.script_name if task and task.status == "running" else None
 
     async def get_replay_logs(self, device_id: str) -> list[dict]:
         """
@@ -270,9 +313,11 @@ class TaskEngine:
         device_id: str,
     ) -> None:
         """标记任务结束：写入状态/时间并通知回调（幂等，回调走事件循环调度）"""
-        if task.status == "running":
+        if task.finished_at is None and task.started_at is not None:
             task.status = status
             task.finished_at = datetime.now().isoformat()
+            self.history.record(task)
+            self._changed()
             if status_callback:
                 try:
                     loop = asyncio.get_event_loop()
@@ -454,9 +499,12 @@ class TaskEngine:
                     # 不写进镜像自带 site-packages；镜像已内置依赖时这里是空 dict。
                     **runtime_deps.env(),
                     "PYTHONUNBUFFERED": "1",
+                    "PYTHONIOENCODING": "utf-8",
                     "COIN11_TB_DEVICE_SERIAL": device_id,
                 },
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 bufsize=1,  # 行缓冲
                 start_new_session=_new_session,  # POSIX 上便于整组终止
             )
@@ -464,16 +512,22 @@ class TaskEngine:
             return process
 
         async def read_stream(stream, prefix: str = "") -> None:
-            """逐行读取子进程输出并写入任务日志（deque 自动裁剪上限）"""
+            """分段读取超长行，避免无换行的持续输出占满内存。"""
             loop = asyncio.get_running_loop()
             while True:
-                line = await loop.run_in_executor(None, stream.readline)
+                line = await loop.run_in_executor(None, stream.readline, 16384)
                 if not line:
                     break
                 text = line.rstrip("\r\n")
                 if text:
                     task._last_output_at = time.monotonic()  # 刷新空闲计时
                     task.log_lines.append(text)
+                    if text.startswith("[流程] "):
+                        stage = parse_stage(text)
+                        if stage:
+                            task.stages.append(stage)
+                    elif text.startswith("[工作台] 版本 v"):
+                        task.studio_version = text.split(" ")[2]
                     if log_callback:
                         try:
                             await log_callback(device_id, task.id, text)
@@ -482,7 +536,13 @@ class TaskEngine:
 
         async def daemon_coro():
             """守护协程：维持子进程存活并收集输出，直到进程退出"""
-            process = await asyncio.to_thread(_run_script)
+            # 线程里的 Popen 无法随协程取消。停止时仍要接回句柄，交给终止逻辑。
+            launch = asyncio.create_task(asyncio.to_thread(_run_script))
+            try:
+                process = await asyncio.shield(launch)
+            except asyncio.CancelledError:
+                task._process = await launch
+                raise
             task._process = process
 
             if process.stdout is None or process.stderr is None:
@@ -522,24 +582,19 @@ class TaskEngine:
                     timeout,
                     idle_timeout,
                 )
-                # 先让守护协程退出，再终止进程树：进程一死管道即 EOF，
-                # 阻塞在 readline 的读线程自然退出
-                try:
-                    daemon.cancel()
-                    await asyncio.shield(daemon)
-                except asyncio.CancelledError:
-                    current = asyncio.current_task()
-                    # 只有"外部真的在取消我们"（stop_queue）时才上抛；
-                    # 否则这是被取消的 daemon 自己的 CancelledError，吞掉即可
-                    if current is not None and current.cancelling():
-                        self._background_terminate(task)
-                        raise
+                daemon.cancel()
+                await asyncio.gather(daemon, return_exceptions=True)
                 self._background_terminate(task)
                 return result
             except asyncio.CancelledError:
-                # 停止队列：派发后台终止进程树（守护任务被屏蔽，
-                # 不会中断收集；进程死后管道 EOF，读线程自然退出），
-                # 随后重新抛出，runner 立即退出，不会启动下一个任务
+                # 先停止收集，防止旧进程退出后再覆盖停止状态或写入重试日志。
+                if not daemon.done():
+                    if not daemon.cancelling():
+                        daemon.cancel()
+                    await asyncio.gather(daemon, return_exceptions=True)
+                self._background_terminate(task)
+                raise
+            except Exception:
                 self._background_terminate(task)
                 raise
         finally:
@@ -558,6 +613,8 @@ class TaskEngine:
         - log_callback: 日志行回调 async (device_id, task_id, text)
         - status_callback: 状态变更回调 async (device_id, task_id, status)
         """
+        if occupied(device_id):
+            raise ValueError("设备正在工作台独占调试，请先退出调试")
         if self._running.get(device_id) is not None:
             return False  # 已在运行
 
@@ -580,6 +637,8 @@ class TaskEngine:
 
             try:
                 for task in queue:
+                    if task not in self._queues.get(device_id, []):
+                        continue  # 运行期间已被移除
                     if task.status not in ("pending", "failed"):
                         logger.debug("跳过任务 %s status=%s", task.id, task.status)
                         continue
@@ -589,6 +648,8 @@ class TaskEngine:
                     # 看起来就像"本轮中途超时"（旧实现的真实误判来源）。
                     previous_summary = task.last_summary
                     task.run_count += 1
+                    task.stages.clear()
+                    task.studio_version = None
                     if task.log_lines:
                         task.log_lines.clear()
                         header = f"[系统] 第 {task.run_count} 次执行"
@@ -602,6 +663,7 @@ class TaskEngine:
                     task.status = "running"
                     task.started_at = datetime.now().isoformat()
                     self._current_task[device_id] = task
+                    self._changed()
                     if status_callback:
                         try:
                             await status_callback(device_id, task.id, "running")
@@ -669,15 +731,19 @@ class TaskEngine:
                     task.last_summary = None
                     self._mark_task_finished(task, task.status, status_callback, device_id)
             finally:
-                # 无论正常结束、异常还是被取消，都必须清理运行状态
-                self._current_task[device_id] = None
-                self._running[device_id] = None
+                current = self._current_task.pop(device_id, None)
+                if current and current.finished_at is None:
+                    self._mark_task_finished(current, "failed", status_callback, device_id)
+                if self._running.get(device_id) is asyncio.current_task():
+                    self._running.pop(device_id, None)
+                self._changed()
 
         self._running[device_id] = asyncio.create_task(runner())
         return True
 
     async def stop_queue(self, device_id: str) -> bool:
         """停止队列执行：取消 runner 并终止当前子进程树，等待清理完成"""
+        current = self._current_task.get(device_id)
         running_task = self._running.get(device_id)
         if running_task is not None:
             running_task.cancel()
@@ -685,15 +751,8 @@ class TaskEngine:
                 await asyncio.gather(running_task, return_exceptions=True)
             except Exception:
                 pass
-            self._running[device_id] = None
-
-        # 标记当前运行中的任务为 failed
-        current = self._current_task.get(device_id)
-        if current and current.status == "running":
-            current.status = "failed"
-            current.finished_at = datetime.now().isoformat()
-            current.last_summary = "手动停止"
-            current.log_lines.append("[系统] 任务已手动停止")
+            if self._running.get(device_id) is running_task:
+                self._running.pop(device_id, None)
 
         # 等待后台终止任务完成，确保子进程树确实被杀死（幂等）
         term_task = current._termination_task if current else None

@@ -10,21 +10,28 @@
 
 import os
 import tempfile
+from pathlib import Path
 
 import pytest
 
 os.environ["RUNTIME_DEPS_AUTO_INSTALL"] = "0"
 
-# 网络与加速设置：默认写到系统临时目录，避免单测读写工作区里的
-# network_settings.json（那会污染用户真实配置，也会让测试结果依赖本机设置）。
-os.environ.setdefault(
-    "NETWORK_SETTINGS_FILE",
-    os.path.join(tempfile.gettempdir(), f"coin11-test-network-{os.getpid()}.json"),
-)
+# pytest 使用独立编号目录，避免多个测试进程复用文件或清理彼此的目录。
+_TEMP_ROOT = Path(__file__).resolve().parents[1] / ".test-tmp"
+_TEMP_ROOT.mkdir(exist_ok=True)
+os.environ.setdefault("PYTEST_DEBUG_TEMPROOT", str(_TEMP_ROOT))
 
 
 @pytest.fixture(autouse=True)
-def _isolate_auto_task_history(tmp_path, monkeypatch):
-    """每个用例使用独立的当日完成记录文件，避免污染真实配置或互相串数据。"""
+def _isolate_runtime_files(tmp_path, monkeypatch):
+    """临时启动器、子进程临时文件及运行记录均放入单个用例的目录。"""
+    # tempfile 会缓存首次解析结果，仅设置 TEMP/TMP 无法改变已缓存的路径。
+    monkeypatch.setattr(tempfile, "tempdir", str(tmp_path))
+    for key in ("TEMP", "TMP", "TMPDIR"):
+        monkeypatch.setenv(key, str(tmp_path))
+    monkeypatch.setenv("COIN11_DATA_DIR", str(tmp_path))
+    for key in ("AUTO_TASK_SETTINGS_FILE", "UPDATE_SETTINGS_FILE", "TASK_RUNS_FILE"):
+        monkeypatch.setenv(key, "")
+    monkeypatch.setenv("NETWORK_SETTINGS_FILE", str(tmp_path / "network_settings.json"))
     monkeypatch.setenv("AUTO_TASK_HISTORY_FILE", str(tmp_path / "auto_task_history.json"))
     yield

@@ -11,6 +11,7 @@
 (function () {
   'use strict'
 
+  var VERSION = window.__DEMO_VERSION__
   var BASE = (window.__DEMO_BASE__ || '/').replace(/\/$/, '') // 例如 /coin11-control
   var now = function () {
     var d = new Date()
@@ -129,12 +130,76 @@
 
   function pathOf(input) {
     var raw = typeof input === 'string' ? input : (input && input.url) || ''
-    var p = raw.indexOf('://') >= 0 ? new URL(raw).pathname : raw
+    var p = new URL(raw, location.href).pathname
     if (p.indexOf(BASE) === 0) p = p.slice(BASE.length)
     return p || '/'
   }
 
   // ---------------------------------------------------------------- fetch
+
+  // 工作台仅在当前页面内模拟。所有规则和轨迹都随刷新重置。
+  var ruleVersions = new Map()
+  var studioRuns = new Map()
+  var debugging = new Set()
+
+  function studioApi(path, method, body, input) {
+    var parts = path.split('/')
+    var section = parts[3]
+    var key = decodeURIComponent(parts[4])
+    var script = new URL(typeof input === 'string' ? input : input.url, location.href).searchParams.get('script')
+    if (section === 'rules') {
+      var versions = ruleVersions.get(key) || [{ revision: 0, saved: '', rules: [] }]
+      if (method === 'PUT') {
+        versions.unshift({ revision: versions[0].revision + 1, saved: new Date().toLocaleString(), rules: body.rules })
+        ruleVersions.set(key, versions.slice(0, 20))
+      }
+      return json({ warning: '', versions: versions.slice(0, 20) })
+    }
+    if (section === 'device') {
+      if (body.action === 'acquire') {
+        debugging.add(key)
+        return json({ token: 'demo-only' })
+      }
+      if (body.action === 'release') debugging.delete(key)
+      if (body.action === 'renew' || body.action === 'release') return json({})
+      var nodes = [
+        ['签到中心', [24, 140, 230, 190]],
+        ['我的金币', [44, 248, 145, 290]],
+        ['立即签到', [348, 312, 496, 374]],
+        ['去完成', [100, 775, 196, 805]]
+      ].map(function (item, index) {
+        return { text: item[0], bounds: item[1], depth: 1, desc: '', resource: '', enabled: true,
+          package: 'com.taobao.taobao', klass: 'android.widget.TextView', clickable: index > 1 }
+      })
+      return json({ image: drawPhone(0), nodes: nodes, message: '演示模式，仅模拟设备操作' })
+    }
+    if (section === 'run') {
+      var config = ruleVersions.get(script)
+      studioRuns.set(key, { script: script, time: Date.now(), version: config ? config[0].revision : 0 })
+      return json({ success: true })
+    }
+    if (section === 'trace') {
+      var run = studioRuns.get(key)
+      var trace = { busy: false, locked: debugging.has(key), run: null }
+      if (!run) return json(trace)
+      var seconds = Math.floor(((run.stop || Date.now()) - run.time) / 1000)
+      var last = Math.min(8, Math.floor(seconds / 2))
+      trace.busy = !run.stop && last < 8
+      if (trace.busy) trace.active = run.script
+      if (run.script === script) {
+        trace.run = {
+          id: String(run.time), version: 'v' + run.version, started: new Date(run.time).toISOString(),
+          status: run.stop ? 'failed' : trace.busy ? 'running' : 'completed', seconds: seconds % 2,
+          stages: Array.from({ length: last + 1 }, function (_, i) {
+            return { index: i, round: 1, at: new Date(run.time + i * 2000).toISOString() }
+          }),
+          log: ['[工作台] 模拟执行 ' + script, '[流程] ' + (run.stop ? '已停止' : trace.busy ? '执行中' : '已完成')]
+        }
+      }
+      return json(trace)
+    }
+    return json({ detail: '未提供此演示操作' }, 404)
+  }
 
   var realFetch = window.fetch.bind(window)
   window.fetch = function (input, init) {
@@ -144,13 +209,19 @@
     try { body = init && init.body ? JSON.parse(init.body) : {} } catch (e) { body = {} }
 
     if (!p.startsWith('/api/')) return realFetch(input, init)
+    if (p.startsWith('/api/studio/')) return Promise.resolve(studioApi(p, method, body, input))
+    if (/^\/api\/devices\/[^/]+\/screenshot$/.test(p)) {
+      return Promise.resolve(json({ screenshot: drawPhone(Math.floor(Date.now() / 1000) % 40) }))
+    }
 
     // 设备
     if (p === '/api/devices' && method === 'GET') return Promise.resolve(json(DEVICES))
     if (p === '/api/devices/network-info') return Promise.resolve(json({ subnet: '192.168.31', host_ip: '192.168.31.10' }))
     if (p === '/api/devices/connect') {
       var addr = body.address || 'demo-new'
-      if (!DEVICES.some(function (d) { return d.serial === addr })) {
+      var existing = DEVICES.find(function (d) { return d.serial === addr })
+      if (existing) existing.status = 'online'
+      else {
         DEVICES.push({ serial: addr, model: '新接入设备', status: 'online', connection_type: 'wifi', android_version: '14' })
         QUEUES[addr] = []
       }
@@ -169,6 +240,13 @@
     if (p === '/api/scripts') return Promise.resolve(json(SCRIPTS))
 
     // 任务总览
+    if (p === '/api/tasks/history') return Promise.resolve(json(
+      (QUEUES.demo01 || []).filter(function (t) { return ['completed', 'failed'].includes(t.status) })
+        .map(function (t) {
+          return { device_id: t.device_id, script_name: t.script_name, status: t.status,
+            finished_at: t.created_at, duration: t.status === 'completed' ? 26 : 5, attempt: 1 }
+        })
+    ))
     if (p === '/api/tasks' && method === 'GET') return Promise.resolve(json(allQueues()))
 
     // 队列
@@ -223,6 +301,8 @@
     var stopMatch = p.match(/^\/api\/devices\/([^/]+)\/queue\/stop$/)
     if (stopMatch) {
       var td = decodeURIComponent(stopMatch[1])
+      var run = studioRuns.get(td)
+      if (run && !run.stop && Date.now() - run.time < 16000) run.stop = Date.now()
       ;(QUEUES[td] || []).forEach(function (t) { if (t.status === 'running') t.status = 'pending' })
       return Promise.resolve(json({ success: true }))
     }
@@ -277,7 +357,7 @@
         default_repo_url: 'https://github.com/hurttttr/coin11-control',
         branch: 'master', branch_source: 'auto', repo_path: '/app', is_git_repo: true,
         current_commit: 'demo', remote_commit: 'demo', commits_behind: 0,
-        dirty: false, dirty_files: [], deployment: 'source', app_version: '0.6.0',
+        dirty: false, dirty_files: [], deployment: 'source', app_version: VERSION,
         repo_status: 'ready', repo_error: '', last_checked_at: new Date().toISOString()
       }))
     }
@@ -306,7 +386,7 @@
     if (p === '/api/update/project') {
       return Promise.resolve(json({
         image: 'hurttttr/coin11-control',
-        current_version: '0.6.0', latest_version: '0.6.0',
+        current_version: VERSION, latest_version: VERSION,
         has_update: false, checked_at: new Date().toISOString(),
         deployment: 'source', notes: '', warning: '', disabled: false
       }))
@@ -508,6 +588,12 @@
     this._timers.push(setTimeout(function () {
       self.readyState = 1
       if (self.onopen) self.onopen({ type: 'open' })
+      if (String(url).includes('/ws/tasks')) {
+        self._timers.push(setInterval(function () {
+          if (self.onmessage) self.onmessage({ data: 'changed' })
+        }, 10000))
+        return
+      }
       var dev = DEVICES.filter(function (d) { return d.serial === deviceId })[0]
       send({ type: 'status', device_id: deviceId, data: dev && dev.status === 'busy' ? 'running' : 'idle' })
 

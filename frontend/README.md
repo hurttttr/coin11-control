@@ -55,7 +55,7 @@ Coin11-TB 控制平台前端是一个面向 Android 设备自动化测试/运维
 | 设备详情 | 实时画面 + 可拖拽任务队列 + 日志终端 |
 | 任务列表 | 按设备分组的全部任务视图 |
 
-> 项目采用暗色科技风主题（Dark Tech Theme），主色调 `#00f0ff`（青色）。
+> 导航栏支持深浅主题切换。主题和设备分组保存在当前浏览器中。
 
 ---
 
@@ -67,7 +67,7 @@ Coin11-TB 控制平台前端是一个面向 Android 设备自动化测试/运维
 | **构建工具** | Vite 6 |
 | **状态管理** | Pinia 3 |
 | **路由** | Vue Router 4 (History 模式) |
-| **样式方案** | Scoped CSS + CSS 自定义属性（暗色主题），无 CSS 框架 |
+| **样式方案** | Scoped CSS + CSS 自定义属性（深浅主题），无 CSS 框架 |
 | **实时通信** | 原生 WebSocket (无第三方库) |
 | **拖拽排序** | vuedraggable 4 (基于 SortableJS) |
 | **HTML 渲染** | ansi-to-html (日志 ANSI 转义) + DOMPurify (安全过滤) |
@@ -106,7 +106,7 @@ npm run dev
 > **必须配置 `.env.local`**：`VITE_WS_TOKEN` 需与后端保持一致，源码中没有内置默认值。
 > 未配置时前端会在控制台报错并以空 token 发起连接，后端鉴权将失败，表现为设备画面与日志始终为空。
 
-> **提示**：开发服务器已配置代理，`/api/*` 请求转发至 `http://localhost:8000`，`/ws/*` 转发至 `ws://localhost:8000`。请确保后端服务已启动（仓库根 `dev.bat` / `start.bat`，或 `uv run uvicorn app.main:app --reload --port 8000`）。
+> **提示**：开发服务器已配置代理，`/api/*` 请求转发至 `http://localhost:8000`，`/ws/*` 转发至 `ws://localhost:8000`。请确保后端服务已启动（仓库根目录下的 `scripts/dev.bat` 或 `scripts/start.bat`，或 `uv run uvicorn app.main:app --reload --port 8000`）。
 
 ### 可用脚本
 
@@ -142,13 +142,14 @@ frontend/（monorepo 仓库根为 coin11-control）
     │   └── styles/
     │       └── global.css           # 全局样式（浏览器重置 + 主题变量 + 共享类）
     ├── router/
-    │   └── index.ts                 # Vue Router 路由配置（4 条路由 + 404 兜底）
+    │   └── index.ts                 # Vue Router 路由配置（5 条路由 + 404 兜底）
     ├── stores/                      # Pinia 状态管理
     │   ├── devices.ts               # 设备状态（列表、连接/断开、轮询）
     │   ├── tasks.ts                 # 任务状态（队列 CRUD、排序、启停、批量操作）
     │   ├── websocket.ts             # WebSocket 连接管理（多设备、自动重连）
     │   └── update.ts                # 版本更新管理（检查、拉取、消除）
     ├── composables/
+    │   ├── useTaskEvents.ts         # 任务通知与断线轮询
     │   └── useDialog.ts             # 弹窗可访问性（aria、Escape、焦点陷阱与归还）
     ├── utils/
     │   ├── api.ts                   # 统一请求封装（错误归一化、detail 提取）
@@ -159,15 +160,17 @@ frontend/（monorepo 仓库根为 coin11-control）
     │   ├── DashboardView.vue        # 仪表盘（设备概览 + 统计卡片 + 任务概览）
     │   ├── DeviceDetailView.vue     # 设备详情（画面 + 队列 + 日志）
     │   ├── TaskListView.vue         # 全局任务列表（按设备分组 + 批量操作）
+    │   ├── UpdateView.vue           # 脚本仓库
     │   └── SettingsView.vue         # 设置（设备连接后自动运行的任务）
     ├── components/
     │   ├── layout/                  # 布局组件
     │   │   ├── AppLayout.vue        # 主布局（侧边栏 + 内容区 + 路由视图）
-    │   │   └── SideNav.vue          # 侧边导航（仪表盘/任务列表/设置）
+    │   │   └── SideNav.vue          # 导航和主题切换
     │   ├── device/                  # 设备相关组件
     │   │   ├── DeviceCard.vue       # 设备卡片（状态、型号、连接方式、断开按钮）
     │   │   └── DeviceGrid.vue       # 设备网格（卡片列表 + 远程连接 + ADB 配对）
     │   ├── task/                    # 任务相关组件
+    │   │   ├── RunHistory.vue       # 执行历史与统计
     │   │   ├── TaskQueue.vue        # 任务队列（拖拽 / 上移下移排序、启停、清空）
     │   │   ├── ScriptSelector.vue   # 脚本选择弹窗
     │   │   ├── BatchTaskDialog.vue  # 批量分配任务弹窗
@@ -203,7 +206,7 @@ frontend/（monorepo 仓库根为 coin11-control）
 
 ### 仪表盘
 
-仪表盘（`/`）是登录后的默认页面，包含三个区域：
+仪表盘（`/`）是默认页面，包含三个区域：
 
 1. **统计卡片** — 在顶部展示四组数据：
    - 在线设备数（绿色）
@@ -223,7 +226,9 @@ frontend/（monorepo 仓库根为 coin11-control）
 
 ### 设备管理
 
-在仪表盘底部的 **DeviceGrid** 组件中，提供：
+仪表盘的 **DeviceGrid** 支持以下操作。
+
+- **搜索和分组** — 按型号、序列号或组名搜索，结合状态和分组筛选。设备卡片上可编辑组名。
 
 - **远程连接** — 网段由 `GET /api/devices/network-info` 自动预填，只需输入 IP 最后一段与端口（默认 `5555`），前端拼成完整 `IP:Port` 后通过 `POST /api/devices/connect` 发起 ADB WiFi 连接；直接粘贴完整地址同样兼容
 - **ADB 配对** — 点击"配对"弹窗输入 IP 最后一段（网段已预填）、配对端口与 6 位配对码，通过 `POST /api/devices/pair` 完成无线调试配对；表单缺字段时红字提示具体原因
@@ -256,7 +261,7 @@ frontend/（monorepo 仓库根为 coin11-control）
 - **队列控制** — 工具栏提供："开始执行"（启动队列）、"停止"（停止队列）、"清空已完成"（移除已完成任务）
 - **移除任务** — 每行右侧的 ✕ 按钮可单独移除任务
 
-任务数据通过 REST API 和后端同步，同时 WebSocket 推送的状态变更会实时更新 UI。
+在「任务列表」展开「执行历史」可查看成功率、平均耗时和最近 500 次执行摘要。详见[统计与重连说明](../README.md#设备筛选重连与任务统计)。
 
 全局任务列表页（`/tasks`）按设备分组展示全部任务，并提供**批量操作**：批量分配任务、
 批量启动队列、批量暂停队列。批量弹窗中可多选在线设备，执行后展示每台设备的成功/失败结果。
@@ -314,6 +319,7 @@ frontend/（monorepo 仓库根为 coin11-control）
 | `/` | dashboard | DashboardView | 仪表盘（默认页） |
 | `/device/:id` | device-detail | DeviceDetailView | 设备详情（serial 作为 ID） |
 | `/tasks` | tasks | TaskListView | 全局任务列表 |
+| `/updates` | updates | UpdateView | 脚本仓库 |
 | `/settings` | settings | SettingsView | 设置（自动任务多选） |
 | `/:pathMatch(.*)*` | — | 重定向至 `/` | 404 兜底 |
 
@@ -323,7 +329,11 @@ frontend/（monorepo 仓库根为 coin11-control）
 
 ## WebSocket 通信
 
-### 连接机制
+### 任务通知
+
+仪表盘和任务列表订阅 `/ws/tasks`。收到纯文本 `changed` 后合并刷新请求，调用 `/api/tasks?include_log=false` 拉取队列摘要。服务端空闲时发送 `ping`。未配置 WebSocket 或连接中断时，前台页面每 10 秒刷新一次。
+
+### 设备连接
 
 前端使用**原生 WebSocket**（非第三方库）与后端建立实时通信。每台设备维护独立的 WebSocket 连接。
 
@@ -338,7 +348,7 @@ ws://<host>/ws/device/<device_id>?token=<token>
 
 ### 心跳保活
 
-- 每个连接每 **30 秒** 发送一次 `{ action: 'ping' }` 心跳
+- 每个设备连接每 **30 秒** 发送纯文本 `ping`
 - 用于穿透代理超时、及时发现静默断开的连接（如设备休眠唤醒后）
 
 ### 自动重连
@@ -350,7 +360,7 @@ ws://<host>/ws/device/<device_id>?token=<token>
 
 ### 消息格式
 
-所有消息均为 JSON 格式：
+设备通道的服务端消息为 JSON 格式。
 
 ```typescript
 interface WSMessage {
@@ -363,9 +373,9 @@ interface WSMessage {
 | 消息类型 | 说明 | data 内容 |
 |----------|------|-----------|
 | `screenshot` | 设备截图 | Base64 编码的图片数据（PNG/JPEG） |
-| `screencast` | 持续截图流 | Base64 编码的图片数据 |
+| `screencast` | 截图流控制应答 | `status` 字段表示启动或停止 |
 | `log` | 实时日志行 | 日志文本（支持 ANSI 转义序列） |
-| `status` | 设备状态变化 | 状态字符串（如 `online`/`busy`/`idle`/`running`） |
+| `status` | 任务状态变化 | 包含 `task_id` 和 `status` 的 JSON 字符串 |
 | `error` | 错误信息 | 错误描述文本 |
 | `pong` | 心跳回复 | — |
 
@@ -374,8 +384,9 @@ interface WSMessage {
 前端可通过 WebSocket 发送控制指令：
 
 ```typescript
-wsStore.send(deviceId, { action: 'screenshot' })    // 请求截图
-wsStore.send(deviceId, { action: 'ping' })          // 心跳检测
+wsStore.sendCommand(deviceId, 'start_screencast')
+wsStore.sendCommand(deviceId, 'stop_screencast')
+wsStore.sendCommand(deviceId, 'ping')
 ```
 
 ### 消息存储（分桶）
@@ -440,11 +451,11 @@ Store 之间通过 `storeToRefs` 解构响应式数据，保持组件简洁。
 
 - **无 CSS 框架** — 全部为手写 CSS。项目此前引入过 Tailwind，但从未使用其工具类，已移除；
   原先由 Tailwind preflight 提供的浏览器默认样式重置已逐条移植进 `global.css`
-- **CSS 自定义属性** — 在 `global.css` 中定义暗色主题变量
+- **CSS 自定义属性** — 在 `global.css` 中定义深浅主题变量
 - **共享样式类** — 跨页面复用的样式（`.card`、`.page-header`、`.btn-refresh`、任务状态徽标 `.badge-*` 等）
   集中在 `global.css`，组件内只保留差异化覆盖，避免每个路由重复下载同一份规则
 - **Scoped CSS** — 组件级样式隔离（`<style scoped>`）
-- 全站统一暗色科技风调色板
+- 日志终端在两种主题中均保留暗色背景
 
 ### 可访问性
 
@@ -463,12 +474,13 @@ Store 之间通过 `storeToRefs` 解构响应式数据，保持组件简洁。
 npm run test
 ```
 
-现有 14 个测试文件、195 个用例：
+主要测试文件及覆盖范围如下。
 
 | 测试文件 | 覆盖范围 |
 |----------|----------|
 | `DeviceCard.spec.ts` | 设备卡片渲染、导航与断开交互 |
 | `DeviceGrid.spec.ts` | 远程连接、ADB 配对（含后端 detail 提示）、配对弹窗 |
+| `taskEvents.spec.ts` | 任务通知合并、断线轮询与退出清理 |
 | `TaskQueue.spec.ts` | 任务队列渲染和操作 |
 | `LogViewer.spec.ts` | 日志终端渲染、ANSI 转义、缓冲上限行为 |
 | `SettingsView.spec.ts` | 自动任务设置的加载/保存与错误提示 |
@@ -492,11 +504,9 @@ ESLint 采用 flat config（`eslint.config.js`），以 `eslint-plugin-vue` 的 
 
 ### 持续集成
 
-monorepo 的 `.github/workflows/ci.yml` 含 `frontend-tests` job（push 到 `main`/`master`、PR 及手动触发时运行；前端源码位于仓库 `frontend/`）：
+[CI 工作流](../.github/workflows/ci.yml) 在 Ubuntu 上依次运行 `npm ci`、`npm run lint`、`npm test` 和 `npm run build`。构建包含 TypeScript 类型检查。镜像发布复用相同的检查。
 
-```
-npm ci → npm run lint → npm run typecheck → npm run build → npm test
-```
+版本号由仓库根目录的 `pyproject.toml` 统一管理。请使用[版本脚本](../README.md#版本管理)同步前端清单与锁文件。
 
 ---
 
@@ -535,7 +545,7 @@ frontend-dist/
 
 ### 部署方式
 
-构建产物为纯静态文件。**标准部署**是随 monorepo 单端口托管（`start.bat` / Docker，见仓库根 README）；以下为前端独立部署的备用方案（Nginx、Apache、Caddy 等）。
+构建产物为纯静态文件。**标准部署**是随 monorepo 单端口托管（`scripts/start.bat` / Docker，见仓库根 README）；以下为前端独立部署的备用方案（Nginx、Apache、Caddy 等）。
 
 **Nginx 配置示例：**
 

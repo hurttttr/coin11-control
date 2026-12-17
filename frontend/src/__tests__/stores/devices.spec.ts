@@ -55,6 +55,23 @@ describe('useDeviceStore', () => {
   })
 
   describe('fetchDevices', () => {
+    it('ignores an older list that arrives after a newer refresh', async () => {
+      const store = useDeviceStore()
+      const current = createDevice()
+      let finish!: (response: Response) => void
+      const slow = new Promise<Response>((resolve) => { finish = resolve })
+      globalThis.fetch = vi.fn()
+        .mockReturnValueOnce(slow)
+        .mockResolvedValueOnce(Response.json([current]))
+
+      const previous = store.fetchDevices()
+      await store.fetchDevices()
+      finish(Response.json([]))
+      await previous
+      expect(store.devices).toEqual([current])
+      expect(store.loading).toBe(false)
+    })
+
     it('sets loading state during fetch', async () => {
       const store = useDeviceStore()
       globalThis.fetch = vi.fn().mockResolvedValue({
@@ -87,6 +104,21 @@ describe('useDeviceStore', () => {
 
       await seedDevices([])
       expect(store.deviceCount).toBe(0)
+    })
+
+    it('离线设备仅在仪表盘保留五分钟，重新上线不重复显示', async () => {
+      const clock = vi.spyOn(Date, 'now').mockReturnValue(0)
+      const device = createDevice()
+      const store = await seedDevices([device])
+      await seedDevices([])
+      expect(store.devices).toHaveLength(0)
+      expect(store.dashboardDevices[0]?.status).toBe('offline')
+      await seedDevices([device])
+      expect(store.dashboardDevices).toEqual([device])
+      await seedDevices([])
+      clock.mockReturnValue(300001)
+      await seedDevices([])
+      expect(store.dashboardDevices).toHaveLength(0)
     })
 
     it('sets error on failed fetch', async () => {
