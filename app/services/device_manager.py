@@ -72,6 +72,23 @@ class DeviceManager:
         """公开的 adb 调用入口（供 mdns_reconnect 等辅助模块使用）"""
         return await self._run_adb(*args, timeout=timeout)
 
+    async def history_device_id(self, serial: str) -> str:
+        """无线调试的地址和端口会变化，完成记录优先使用手机的 USB 序列号。"""
+        if ":" not in serial:
+            return serial
+        try:
+            value, _, code = await self.run_adb(
+                "-s", serial, "shell", "getprop", "ro.serialno", timeout=3
+            )
+            value = value.strip()
+            if (code == 0 and re.fullmatch(r"[\w.-]+", value)
+                    and value.lower() not in {"unknown", "null", "none", "0123456789abcdef"}
+                    and value.strip("0")):
+                return value
+        except (OSError, UnicodeError):
+            logger.warning("读取手机序列号失败，按 ADB 地址记录完成状态", exc_info=True)
+        return serial
+
     @staticmethod
     def _parse_devices_output(stdout: str) -> list[dict]:
         """解析 `adb devices -l` 输出为设备列表（纯函数，便于单元测试）"""

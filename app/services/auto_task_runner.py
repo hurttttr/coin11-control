@@ -86,9 +86,16 @@ async def run_auto_tasks(device_id: str):
         return
 
     # 今日已成功执行过的脚本不再分配（设备重连、后端重启同样生效）
+    history_id = await device_manager.history_device_id(device_id)
+    if occupied(device_id):
+        forget_device(device_id)
+        return
     pending = []
-    for script_name in tasks:
-        if auto_task_history.is_completed_today(device_id, script_name):
+    for script_name in dict.fromkeys(tasks):
+        # 兼容旧版按无线地址保存的当日记录。
+        if auto_task_history.is_completed_today(history_id, script_name) or (
+            history_id != device_id and auto_task_history.is_completed_today(device_id, script_name)
+        ):
             logger.info("今日已完成，跳过自动分配: %s → %s", script_name, device_id)
             continue
         pending.append(script_name)
@@ -99,7 +106,7 @@ async def run_auto_tasks(device_id: str):
     enqueued = 0
     for script_name in pending:
         try:
-            await task_engine.enqueue(device_id, script_name)
+            await task_engine.ensure_auto_task(device_id, script_name, history_id)
             enqueued += 1
             logger.info("自动入队 %s → %s", script_name, device_id)
         except ValueError as e:

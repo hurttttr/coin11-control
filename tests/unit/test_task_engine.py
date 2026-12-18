@@ -197,6 +197,44 @@ async def test_task_idle_timeout_detects_hang(engine):
     assert any("QUICK_OK" in line for line in t2.log_lines)
 
 
+async def test_wifi_auto_assignment_remembers_phone_after_restart(engine, monkeypatch):
+    from app.services import auto_task_runner as runner
+    from app.services.auto_task_history import AutoTaskHistory
+
+    first, second = "192.168.1.5:36101", "192.168.1.6:42102"
+    async def adb(*args, timeout):
+        assert args[2:] == ("shell", "getprop", "ro.serialno")
+        return "PHONE123", "", 0
+
+    monkeypatch.setattr(runner, "_auto_task_triggered", set())
+    monkeypatch.setattr(runner.device_manager, "run_adb", adb)
+    monkeypatch.setattr(runner.auto_task_settings, "get_auto_tasks", lambda: ["quick.py"])
+    monkeypatch.setattr(runner, "task_engine", engine)
+    monkeypatch.setattr(runner, "start_device_queue", engine.start_queue)
+    await runner.run_auto_tasks(first)
+    await _wait_until(lambda: not engine.is_running(first))
+    assert (await engine.get_queue(first))[0]["status"] == "completed"
+
+    restarted = AutoTaskHistory()
+    monkeypatch.setattr(runner, "auto_task_history", restarted)
+    await runner.run_auto_tasks(second)
+    assert await engine.get_queue(second) == []
+
+    runner.forget_device(second)
+    monkeypatch.setattr(AutoTaskHistory, "_today", staticmethod(lambda: "2099-01-01"))
+    await runner.run_auto_tasks(second)
+    await _wait_until(lambda: not engine.is_running(second))
+    assert (await engine.get_queue(second))[0]["status"] == "completed"
+
+
+async def test_auto_assignment_reuses_unfinished_task(engine):
+    task = await engine.enqueue("phone", "quick.py")
+    for status in ("pending", "running", "failed"):
+        task.status = status
+        await engine.ensure_auto_task("phone", "quick.py", "phone")
+        assert len(await engine.get_queue("phone")) == 1
+
+
 async def test_success_records_daily_completion(engine):
     """成功完成的任务记入当日完成记录"""
     from app.services.auto_task_history import auto_task_history

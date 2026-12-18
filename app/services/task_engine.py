@@ -19,6 +19,7 @@ from datetime import datetime
 
 from app.core.config import get_settings
 from app.services.auto_task_history import auto_task_history
+from app.services.device_manager import device_manager
 from app.services.device_selector_patch import cleanup_launcher, create_launcher_script
 from app.services.runtime_deps import runtime_deps
 from app.services.studio import occupied, parse_stage
@@ -51,6 +52,7 @@ class Task:
         self.id = str(uuid.uuid4())[:8]
         self.device_id = device_id
         self.script_name = script_name
+        self.history_id: str | None = None
         self.script_path = script_path
         self.status = "pending"  # pending / running / completed / failed
         self.position = 0
@@ -205,6 +207,17 @@ class TaskEngine:
         self._queues[device_id].append(task)
         self._changed()
         return task
+
+    async def ensure_auto_task(self, device_id: str, script_name: str, history_id: str) -> None:
+        """启动队列会重试失败项，重连时复用现有任务。"""
+        for task in self._queues.get(device_id, []):
+            if task.script_name == script_name and task.status in ("pending", "failed", "running"):
+                if task.status != "running":
+                    task.history_id = history_id
+                return
+        task = await self.enqueue(device_id, script_name)
+        if task is not None:
+            task.history_id = history_id
 
     async def dequeue(self, device_id: str, task_id: str) -> bool:
         """从队列中移除指定任务（禁止删除正在运行的任务）"""
@@ -469,6 +482,7 @@ class TaskEngine:
           避免任务之间串读共享状态（配置中途变更不应影响已在跑的任务）。
           均为 None 时不限制。
         """
+        history_id = task.history_id or await device_manager.history_device_id(device_id)
         launcher_path: str | None = None
         # POSIX 上以独立会话启动，才能用 killpg 终止 launcher 派生的整棵进程树
         _new_session = sys.platform != "win32"
@@ -559,7 +573,7 @@ class TaskEngine:
             if returncode == 0:
                 task.status = "completed"
                 # 今日成功完成过：自动分配时据此跳过该脚本，避免设备重连后重复执行
-                auto_task_history.record_completed(device_id, task.script_name)
+                auto_task_history.record_completed(history_id, task.script_name)
             else:
                 task.status = "failed"
                 task.log_lines.append(f"[系统] 进程退出码: {returncode}")

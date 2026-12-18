@@ -4,7 +4,7 @@
 
 **多设备安卓自动化任务控制平台**
 
-[![Version](https://img.shields.io/badge/版本-v0.6.6-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
+[![Version](https://img.shields.io/badge/版本-v0.6.7-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
 [![Docker Pulls](https://img.shields.io/docker/pulls/hurttttr/coin11-control?style=flat-square&logo=docker&logoColor=white)](https://hub.docker.com/r/hurttttr/coin11-control)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -44,7 +44,7 @@
 - 批量分配 / 启动 / 暂停，运行中任务保护
 
 **🤖 自动执行**
-- 设备连接自动运行任务 ⭐
+- 设备连接时自动分配任务，同一台手机当天已成功的脚本会跳过，次日重连可再次分配
 - 多脚本多选配置
 - WebSocket 实时日志 + 截图流（2 FPS）
 - 任务超时保护（默认 30 分钟）
@@ -291,7 +291,7 @@ coin11-control/
 
 ```sh
 python scripts/version.py --check
-python scripts/version.py --set 0.6.7
+python scripts/version.py --set 0.6.8
 ```
 
 第二行是升级示例。如果已手动修改 `pyproject.toml`，运行 `python scripts/version.py --sync`。更新后在 `CHANGELOG.md` 写入对应版本说明，重新构建前端，将版本文件一同提交。脚本不会自动提交、打标签或发布。
