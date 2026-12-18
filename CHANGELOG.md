@@ -7,6 +7,14 @@
 
 ---
 
+## [v0.6.8] - 2026-12-18
+
+- 修复运行环境的依赖安全问题。Pillow 升至 13.0.0，certifi 升至 2026.11.20，AnyIO 升至 4.14.2，并更新 pydantic-settings。
+- 更新 Vue、DOMPurify、Vite、Happy DOM 和 cross-spawn。升级到 Vitest 4，移除对旧版 Tinypool 的间接依赖。
+- Docker 预构建新增依赖一致性检查和离线 OCR 测试，验证 PNG、JPEG 图片识别。
+
+**升级提示**　Docker 用户请保留原数据卷，运行 `docker compose pull` 和 `docker compose up -d`。源码用户请更新代码后运行 `uv sync --locked`，在 `frontend` 目录运行 `npm ci` 和 `npm run build`，然后重启服务。无需迁移配置或每日完成记录。
+
 ## [v0.6.7] - 2026-12-18
 
 - 修复无线调试更换 IP 或端口后，同一台手机当天已完成的脚本被重复分配的问题。完成记录按手机和脚本保存，后端重启后仍生效，次日重连可重新分配。

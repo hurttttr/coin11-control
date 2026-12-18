@@ -43,14 +43,34 @@ jobs:
         uses: docker/setup-buildx-action@v3
 
       # 只构建 + 写 cache，不登录 registry、不推送（不会在 ghcr 上产生任何 tag）
-      - name: Build for cache only
+      - name: Build local image and warm cache
         uses: docker/build-push-action@v6
         with:
           context: .
           push: false
+          load: true
+          tags: coin11-control:smoke
           # 与 docker-build.yml 保持一致的 build-arg，否则两条流水线产出的层
           # 不匹配，tag 构建命中不了这里的 cache，等于白跑。
           build-args: |
             PYPI_INDEX_URL=https://pypi.org/simple
           cache-from: type=gha,scope=coin11
           cache-to: type=gha,mode=max,scope=coin11
+
+      - name: Check image dependencies and offline OCR
+        run: |
+          docker run --rm --network none --entrypoint python coin11-control:smoke -m pip check
+          docker run --rm -i --network none --entrypoint python coin11-control:smoke - <<'PY'
+          from io import BytesIO
+          import ddddocr
+          from PIL import Image, ImageDraw
+
+          image = Image.new("RGB", (140, 52), "white")
+          ImageDraw.Draw(image).text((7, 2), "1234", fill="black", font_size=40)
+          ocr = ddddocr.DdddOcr(show_ad=False)
+          for fmt in ("PNG", "JPEG"):
+              data = BytesIO()
+              image.save(data, fmt)
+              result = ocr.classification(data.getvalue())
+              assert result.strip() == "1234", (fmt, result)
+          PY

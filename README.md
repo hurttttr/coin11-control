@@ -4,7 +4,7 @@
 
 **多设备安卓自动化任务控制平台**
 
-[![Version](https://img.shields.io/badge/版本-v0.6.7-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
+[![Version](https://img.shields.io/badge/版本-v0.6.8-00f0ff?style=flat-square)](https://github.com/hurttttr/coin11-control/releases)
 [![Docker Pulls](https://img.shields.io/docker/pulls/hurttttr/coin11-control?style=flat-square&logo=docker&logoColor=white)](https://hub.docker.com/r/hurttttr/coin11-control)
 [![Python](https://img.shields.io/badge/Python-3.12+-3776AB?style=flat-square&logo=python&logoColor=white)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.115-009688?style=flat-square&logo=fastapi&logoColor=white)](https://fastapi.tiangolo.com/)
@@ -291,7 +291,7 @@ coin11-control/
 
 ```sh
 python scripts/version.py --check
-python scripts/version.py --set 0.6.8
+python scripts/version.py --set 0.6.9
 ```
 
 第二行是升级示例。如果已手动修改 `pyproject.toml`，运行 `python scripts/version.py --sync`。更新后在 `CHANGELOG.md` 写入对应版本说明，重新构建前端，将版本文件一同提交。脚本不会自动提交、打标签或发布。
