@@ -304,7 +304,7 @@ onMounted(() => {
               <button
                 v-for="p in githubPresetOptions"
                 :key="p.url"
-                :class="['preset-item', { selected: settings.github.mirror === p.url }]"
+                :class="['preset-item', { selected: store.githubActive && settings.github.mirror === p.url }]"
                 type="button"
                 :disabled="!store.githubActive"
                 @click="choosePreset('github', p.url)"
@@ -413,7 +413,7 @@ onMounted(() => {
               <button
                 v-for="p in pipPresetOptions"
                 :key="p.url"
-                :class="['preset-item', { selected: settings.pip.index_url === p.url }]"
+                :class="['preset-item', { selected: store.pipActive && settings.pip.index_url === p.url }]"
                 type="button"
                 :disabled="!store.pipActive"
                 @click="choosePreset('pip', p.url)"

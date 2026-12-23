@@ -18,10 +18,14 @@ const store = useUpdateStore()
 type BannerMode = 'running' | 'success' | 'error' | 'update' | ''
 
 const bannerMode = computed<BannerMode>(() => {
-  if (store.pulling) return 'running'
+  const isSilentAuto =
+    store.job.trigger === 'auto' &&
+    (store.job.status === 'running' ||
+      (store.job.status === 'success' && store.job.commits_pulled === 0))
+  if (!isSilentAuto && store.pulling) return 'running'
   if (store.dismissed) return ''
   if (store.job.status === 'error') return 'error'
-  if (store.job.status === 'success') return 'success'
+  if (!isSilentAuto && store.job.status === 'success') return 'success'
   // 不兼容时已有更紧急的独立横幅，别再叠一条"有新版本"
   if (store.scriptIncompatible) return ''
   if (store.updateInfo.has_update) return 'update'
@@ -79,6 +83,14 @@ const detail = computed(() => {
       return ''
   }
 })
+
+const recommendedRepo = computed(
+  () => store.status?.recommended_repo_url || 'https://github.com/hurttttr/coin11-tb.git',
+)
+
+const recommendedRepoShort = computed(() =>
+  recommendedRepo.value.replace(/^https?:\/\/github\.com\//, '').replace(/\.git$/, ''),
+)
 
 const icon = computed(() => {
   switch (bannerMode.value) {
@@ -144,7 +156,7 @@ function handlePull(): void {
           <span class="update-title">任务脚本与当前镜像不兼容</span>
           <span class="update-detail">
             当前脚本仓库仍依赖 torch / easyocr，而本镜像已移除它们；直接运行任务会在 import 阶段报错。
-            请把脚本仓库切换为「无 torch」的版本（如 hurttttr/coin11-tb）后重新克隆。
+            可前往脚本仓库页切换为「无 torch」版本（如 {{ recommendedRepoShort }}）并重新克隆。
           </span>
         </div>
       </div>
@@ -154,7 +166,7 @@ function handlePull(): void {
         <button
           class="btn-dismiss"
           type="button"
-          aria-label="关闭提示（本次会话）"
+          aria-label="关闭提示（当前仓库状态不再提醒）"
           @click="store.dismissScriptIncompatible()"
         >
           ✕

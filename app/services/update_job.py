@@ -49,6 +49,7 @@ class UpdateJob:
     def __init__(self) -> None:
         self.id = ""
         self.mode = ""  # pull | reclone
+        self.trigger = "manual"  # manual | auto
         self.status = "idle"  # idle | running | success | error
         self.stage = ""
         self.stage_label = ""
@@ -66,9 +67,10 @@ class UpdateJob:
 
     # ---------- 状态写入 ----------
 
-    def begin(self, mode: str) -> None:
+    def begin(self, mode: str, trigger: str = "manual") -> None:
         self.id = uuid.uuid4().hex[:12]
         self.mode = mode
+        self.trigger = trigger
         self.status = "running"
         self.stage = "prepare"
         self.stage_label = "准备更新"
@@ -142,6 +144,7 @@ class UpdateJob:
         return {
             "id": self.id,
             "mode": self.mode,
+            "trigger": self.trigger,
             "status": self.status,
             "stage": self.stage,
             "stage_label": self.stage_label,
@@ -178,13 +181,13 @@ class UpdateJobManager:
     def running(self) -> bool:
         return self._job.status == "running"
 
-    async def start(self, mode: str = "pull") -> dict:
+    async def start(self, mode: str = "pull", *, trigger: str = "manual") -> dict:
         """启动任务；已有任务在跑时原样返回当前进度（不重复启动）"""
         if self._task is not None and not self._task.done():
             return {"started": False, "reason": "already_running", "job": self.snapshot()}
 
         self._job = UpdateJob()
-        self._job.begin(mode)
+        self._job.begin(mode, trigger=trigger)
         self._task = asyncio.create_task(self._run(self._job, mode))
         return {"started": True, "reason": "", "job": self.snapshot()}
 

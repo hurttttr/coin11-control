@@ -10,9 +10,26 @@ const { status, settings, job, updateInfo, checking, savingSettings, error, sett
 
 const repoUrlInput = ref('')
 const branchInput = ref('')
+const autoSyncEnabledInput = ref(false)
+const autoSyncIntervalInput = ref(60)
 const saveNotice = ref(false)
+const autoSyncSaveNotice = ref(false)
+const autoSyncValidationError = ref('')
 const confirmReclone = ref(false)
+const confirmSwitchCompatible = ref(false)
 const logBox = ref<HTMLElement | null>(null)
+
+const recommendedRepoUrl = computed(
+  () => status.value?.recommended_repo_url || 'https://github.com/hurttttr/coin11-tb.git',
+)
+
+const intervalPresets = [
+  { label: '30 分钟', value: 30 },
+  { label: '1 小时', value: 60 },
+  { label: '6 小时', value: 360 },
+  { label: '12 小时', value: 720 },
+  { label: '24 小时', value: 1440 },
+]
 
 // 配置加载/保存后同步表单（用户未编辑时不会被打断：只在 settings 变化时写入）
 watch(
@@ -21,6 +38,9 @@ watch(
     if (!value) return
     repoUrlInput.value = value.repo_url ?? ''
     branchInput.value = value.branch ?? ''
+    autoSyncEnabledInput.value = value.auto_sync_enabled === true
+    autoSyncIntervalInput.value =
+      typeof value.auto_sync_interval_minutes === 'number' ? value.auto_sync_interval_minutes : 60
   },
   { immediate: true },
 )
@@ -32,6 +52,43 @@ const settingsDirty = computed(() => {
     repoUrlInput.value.trim() !== (value.repo_url ?? '').trim() ||
     branchInput.value.trim() !== (value.branch ?? '').trim()
   )
+})
+
+const autoSyncDirty = computed(() => {
+  const value = settings.value
+  if (!value) return false
+  const savedEnabled = value.auto_sync_enabled === true
+  const savedInterval =
+    typeof value.auto_sync_interval_minutes === 'number' ? value.auto_sync_interval_minutes : 60
+  return (
+    autoSyncEnabledInput.value !== savedEnabled ||
+    Number(autoSyncIntervalInput.value) !== savedInterval
+  )
+})
+
+const autoSyncStatus = computed(() => status.value?.auto_sync ?? null)
+const autoSyncStatusLabel = computed(() => {
+  const st = autoSyncStatus.value
+  if (!st?.enabled) return '已关闭'
+  if (st.running) return '同步中'
+  switch (st.last_status) {
+    case 'success':
+      return '正常'
+    case 'skipped':
+      return '已跳过'
+    case 'error':
+      return '异常'
+    default:
+      return '等待执行'
+  }
+})
+const autoSyncBadgeClass = computed(() => {
+  const st = autoSyncStatus.value
+  if (!st?.enabled) return 'badge'
+  if (st.running) return 'badge'
+  if (st.last_status === 'success') return 'badge badge-ok'
+  if (st.last_status === 'error' || st.last_status === 'skipped') return 'badge badge-warn'
+  return 'badge badge-ok'
 })
 
 const currentShort = computed(
@@ -135,6 +192,42 @@ async function handleResetDefault(): Promise<void> {
   }
 }
 
+function formatTime(value: string | null | undefined): string {
+  return value ? value.replace('T', ' ').slice(0, 19) : '—'
+}
+
+async function handleSaveAutoSync(): Promise<void> {
+  autoSyncValidationError.value = ''
+  const interval = Math.trunc(Number(autoSyncIntervalInput.value))
+  if (!Number.isFinite(interval) || interval < 10 || interval > 10080) {
+    autoSyncValidationError.value = '同步间隔必须在 10~10080 分钟之间'
+    return
+  }
+  autoSyncIntervalInput.value = interval
+  const ok = await store.saveSettings(
+    settings.value?.repo_url ?? repoUrlInput.value,
+    settings.value?.branch ?? branchInput.value,
+    {
+      autoSyncEnabled: autoSyncEnabledInput.value,
+      autoSyncIntervalMinutes: interval,
+    },
+  )
+  if (!ok) return
+  autoSyncSaveNotice.value = true
+  setTimeout(() => {
+    autoSyncSaveNotice.value = false
+  }, 2500)
+}
+
+async function handleSwitchToCompatible(): Promise<void> {
+  confirmSwitchCompatible.value = false
+  const ok = await store.saveSettings(recommendedRepoUrl.value, '')
+  if (!ok) return
+  repoUrlInput.value = recommendedRepoUrl.value
+  branchInput.value = ''
+  await store.reclone()
+}
+
 async function handleReclone(): Promise<void> {
   confirmReclone.value = false
   await store.reclone()
@@ -163,6 +256,53 @@ async function handleReclone(): Promise<void> {
       :retrying="checking"
       @retry="refreshAll"
     />
+
+    <!-- ── 兼容性警告：脚本仓库仍依赖 torch 时给出一步切换入口 ── -->
+    <section v-if="status?.script_incompatible" class="card pane incompatible-pane">
+      <div class="pane-header">
+        <div>
+          <h2 class="pane-title incompatible-title">⚠ 任务脚本与当前镜像不兼容</h2>
+          <p class="pane-desc">
+            检测到当前脚本仓库的 <code>utils.py</code> 仍依赖 torch / easyocr，而本镜像已移除它们。
+            建议切换到兼容仓库 <code>{{ recommendedRepoUrl }}</code> 并重新克隆（旧目录会自动备份，不会删除）。
+          </p>
+        </div>
+      </div>
+      <div v-if="!confirmSwitchCompatible" class="form-actions">
+        <button
+          class="btn-warn"
+          type="button"
+          :disabled="pulling || savingSettings"
+          @click="confirmSwitchCompatible = true"
+        >
+          切换为兼容仓库并重新克隆…
+        </button>
+        <button
+          class="btn-ghost"
+          type="button"
+          :disabled="pulling || savingSettings"
+          @click="repoUrlInput = recommendedRepoUrl"
+        >
+          仅填入地址
+        </button>
+      </div>
+      <div v-else class="confirm-row">
+        <span class="confirm-text">
+          将保存仓库地址为 <code>{{ recommendedRepoUrl }}</code>、清空分支（自动探测），并备份旧目录后重新克隆。
+        </span>
+        <button
+          class="btn-danger"
+          type="button"
+          :disabled="pulling || savingSettings"
+          @click="handleSwitchToCompatible"
+        >
+          确认切换并重新克隆
+        </button>
+        <button class="btn-ghost" type="button" @click="confirmSwitchCompatible = false">
+          取消
+        </button>
+      </div>
+    </section>
 
     <div class="info-grid">
       <section class="card pane">
@@ -271,6 +411,91 @@ async function handleReclone(): Promise<void> {
         </div>
       </section>
     </div>
+
+    <!-- ── 定时自动同步 ── -->
+    <section class="card pane">
+      <div class="pane-header">
+        <div>
+          <h2 class="pane-title">定时自动同步</h2>
+          <p class="pane-desc">
+            开启后后端按固定间隔自动拉取远程更新（仅快进合并；有设备任务执行中或工作区有未提交修改时自动跳过）。
+          </p>
+        </div>
+        <span :class="autoSyncBadgeClass">{{ autoSyncStatusLabel }}</span>
+      </div>
+
+      <div class="auto-sync-grid">
+        <label class="switch-row" for="auto-sync-enabled">
+          <input
+            id="auto-sync-enabled"
+            v-model="autoSyncEnabledInput"
+            type="checkbox"
+            class="switch-checkbox"
+          />
+          <span class="switch-text">启用定时自动同步脚本仓库</span>
+        </label>
+
+        <div class="interval-control">
+          <label class="field" for="auto-sync-interval">
+            <span class="field-label">同步间隔（分钟）</span>
+            <input
+              id="auto-sync-interval"
+              v-model.number="autoSyncIntervalInput"
+              class="text-input interval-input"
+              type="number"
+              min="10"
+              max="10080"
+              step="10"
+              :disabled="!autoSyncEnabledInput"
+            />
+          </label>
+          <div class="preset-chips" role="group" aria-label="常用同步间隔">
+            <button
+              v-for="preset in intervalPresets"
+              :key="preset.value"
+              type="button"
+              :class="['chip-btn', { active: autoSyncIntervalInput === preset.value }]"
+              :disabled="!autoSyncEnabledInput"
+              @click="autoSyncIntervalInput = preset.value"
+            >
+              {{ preset.label }}
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <dl v-if="autoSyncStatus" class="kv-list auto-sync-meta">
+        <div class="kv-row">
+          <dt>上次自动同步</dt>
+          <dd>{{ formatTime(autoSyncStatus.last_run_at) }}</dd>
+        </div>
+        <div class="kv-row">
+          <dt>下次计划同步</dt>
+          <dd>{{ autoSyncStatus.enabled ? formatTime(autoSyncStatus.next_run_at) : '—' }}</dd>
+        </div>
+        <div v-if="autoSyncStatus.last_message" class="kv-row">
+          <dt>最近结果</dt>
+          <dd :class="{ 'error-text': autoSyncStatus.last_status === 'error' }">
+            {{ autoSyncStatus.last_message }}
+          </dd>
+        </div>
+      </dl>
+
+      <div class="form-actions">
+        <button
+          class="btn-primary"
+          type="button"
+          :disabled="savingSettings || !autoSyncDirty"
+          @click="handleSaveAutoSync"
+        >
+          {{ savingSettings ? '保存中...' : '保存同步设置' }}
+        </button>
+        <span v-if="autoSyncSaveNotice" class="ok-text" role="status">✓ 已保存并生效</span>
+        <span v-if="autoSyncValidationError || settingsError" class="inline-error" role="alert">
+          {{ autoSyncValidationError || settingsError }}
+        </span>
+      </div>
+    </section>
 
     <!-- ── 更新与进度 ── -->
     <section class="card pane">
@@ -822,6 +1047,97 @@ async function handleReclone(): Promise<void> {
 
 .danger-pane {
   border-color: rgba(239, 68, 68, 0.18);
+}
+
+.incompatible-pane {
+  border-color: rgba(239, 68, 68, 0.35);
+  background: linear-gradient(135deg, rgba(239, 68, 68, 0.08), rgba(245, 158, 11, 0.05));
+}
+
+.incompatible-title {
+  color: var(--error);
+}
+
+.auto-sync-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.switch-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+  width: fit-content;
+}
+
+.switch-checkbox {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--accent);
+}
+
+.switch-text {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+
+.interval-control {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 12px;
+}
+
+.interval-input {
+  width: 140px;
+}
+
+.preset-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-bottom: 2px;
+}
+
+.chip-btn {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.chip-btn:hover:not(:disabled) {
+  border-color: var(--border-accent);
+  color: var(--accent);
+}
+
+.chip-btn.active {
+  border-color: var(--accent);
+  background: rgba(0, 240, 255, 0.12);
+  color: var(--accent);
+}
+
+.chip-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.auto-sync-meta {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.error-text {
+  color: var(--error);
 }
 
 .confirm-row {

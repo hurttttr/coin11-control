@@ -51,13 +51,16 @@ async def run_git(
         "core.quotepath=false",
         *args,
     ]
-    run_env = env if env is not None else {**os.environ, **network_settings.proxy_env()}
+    run_env = dict(env) if env is not None else {**os.environ, **network_settings.proxy_env()}
+    # 禁止 git 在无 TTY 的后端进程里等待交互式凭据输入直到超时
+    run_env.setdefault("GIT_TERMINAL_PROMPT", "0")
 
     def _run():
         try:
             result = subprocess.run(
                 cmd,
                 cwd=repo_path,
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=timeout,
                 env=run_env,
@@ -123,12 +126,23 @@ async def detect_default_branch(repo_path: str) -> str:
 
 
 async def fetch(
-    repo_path: str, branch: str | None = None, timeout: int = 30
+    repo_path: str,
+    branch: str | None = None,
+    timeout: int = 30,
+    *,
+    no_tags: bool = False,
 ) -> tuple[str, str, int]:
-    """git fetch origin [branch] —— 失败不抛异常，由调用方自行判断"""
+    """git fetch origin [branch] —— 失败不抛异常，由调用方自行判断。
+
+    no_tags=True 时跳过 tag 自动跟随，适合更新检查等只关心目标分支的场景。
+    """
+    args = ["fetch"]
+    if no_tags:
+        args.append("--no-tags")
+    args.append("origin")
     if branch:
-        return await run_git(repo_path, "fetch", "origin", branch, timeout=timeout)
-    return await run_git(repo_path, "fetch", "origin", timeout=timeout)
+        args.append(branch)
+    return await run_git(repo_path, *args, timeout=timeout)
 
 
 async def get_head_commit(repo_path: str) -> str:

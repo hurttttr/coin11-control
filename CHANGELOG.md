@@ -7,6 +7,15 @@
 
 ---
 
+## [v0.6.9] - 2026-12-23
+
+- 修复脚本仓库与镜像兼容性检测的误报：`script_requires_torch()` 改用 AST 静态分析，忽略注释、docstring、`TYPE_CHECKING` 及 `try/except ImportError` 可选导入。切换至已移除 torch 的仓库（如 `hurttttr/coin11-tb`）后不再误弹「任务脚本与当前镜像不兼容」横幅。
+- 「脚本仓库」页新增定时自动同步开关与同步间隔配置（默认关闭；有设备任务执行或工作区脏时自动跳过），仅快进合并；不兼容横幅支持按「平台版本 + 仓库地址 + 提交」持久化静音，推荐仓库地址改为后端返回。
+- 改进更新检查网络稳定性：`check_update` 执行 `git fetch --no-tags` 并将超时从 30s 放宽至 60s，超时时提示开启 GitHub 加速或代理；所有 `git` 子进程禁止终端交互提示（`GIT_TERMINAL_PROMPT=0` / `stdin=DEVNULL`）。
+- 「设置 → 网络与加速」预设卡片仅在对应开关启用时高亮选中状态，避免关闭加速时误以为已生效。
+
+**升级提示**　Docker 用户请保留原数据卷，运行 `docker compose pull` 和 `docker compose up -d`。源码用户请更新代码后运行 `uv sync --locked`，在 `frontend` 目录运行 `npm ci` 和 `npm run build`，然后重启服务。无需迁移配置文件。
+
 ## [v0.6.8] - 2026-12-18
 
 - 修复运行环境的依赖安全问题。Pillow 升至 13.0.0，certifi 升至 2026.11.20，AnyIO 升至 4.14.2，并更新 pydantic-settings。

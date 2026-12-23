@@ -57,6 +57,7 @@ export interface UpdateJobResult {
 export interface UpdateJob {
   id: string
   mode: UpdateJobMode
+  trigger?: 'manual' | 'auto' | string
   status: UpdateJobStatus
   stage: string
   stage_label: string
@@ -73,12 +74,25 @@ export interface UpdateJob {
   result: UpdateJobResult | null
 }
 
+/** 定时自动同步运行状态（嵌套在 GET /api/update/status.auto_sync） */
+export interface AutoSyncStatus {
+  enabled: boolean
+  interval_minutes: number
+  running: boolean
+  last_run_at: string | null
+  next_run_at: string | null
+  last_status: 'idle' | 'running' | 'success' | 'skipped' | 'error' | string
+  last_message: string
+  last_commits_pulled: number
+}
+
 /** GET /api/update/status */
 export interface UpdateRepoStatus {
   repo_url: string
   origin_url: string
   repo_url_source: 'settings' | 'env' | string
   default_repo_url: string
+  recommended_repo_url?: string
   branch: string
   branch_source: 'settings' | 'auto' | string
   repo_path: string
@@ -97,6 +111,8 @@ export interface UpdateRepoStatus {
   script_requires_torch?: boolean
   /** 脚本要 torch 而当前镜像没有 → 任务会在 import 阶段失败 */
   script_incompatible?: boolean
+  /** 定时自动同步状态快照 */
+  auto_sync?: AutoSyncStatus
 }
 
 /** GET /api/update/settings */
@@ -105,6 +121,8 @@ export interface UpdateSettingsInfo {
   branch: string
   default_repo_url: string
   effective_repo_url: string
+  auto_sync_enabled?: boolean
+  auto_sync_interval_minutes?: number
 }
 
 export interface UpdateJobStartResponse {

@@ -27,6 +27,7 @@ from app.services.mdns_reconnect import mdns_reconnector
 from app.services.network_settings import network_settings
 from app.services.queue_control import screencast_fps
 from app.services.repo_manager import RepoManager
+from app.services.repo_sync_scheduler import repo_sync_scheduler
 from app.services.runtime_deps import runtime_deps
 from app.services.screen_capture import screen_capture
 from app.services.task_engine import task_engine
@@ -318,9 +319,13 @@ async def lifespan(app: FastAPI):
     # IP:端口 作为设备 ID（而非 adb-xxx._adb-tls-connect._tcp 这类伪设备名）。
     await mdns_reconnector.start()
 
+    # 启动脚本仓库定时自动同步（默认关闭；在「脚本仓库」页开启后立即生效）
+    await repo_sync_scheduler.start()
+
     yield
 
     # 关闭时: 停止后台监视 + 清理所有截图流
+    await repo_sync_scheduler.stop()
     await mdns_reconnector.stop()
     await auto_task_watcher.stop()
     await task_engine.history.flush()

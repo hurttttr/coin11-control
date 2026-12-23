@@ -189,9 +189,12 @@ describe('UpdateBanner —— 脚本仓库与镜像不兼容', () => {
     wrapper.unmount()
   })
 
-  it('不兼容优先于"有新版本"，且关闭后本次会话不再提示', async () => {
+  it('不兼容优先于"有新版本"，关闭后记住当前状态，状态变化后重新提醒', async () => {
     mockApi({
       'GET /api/update/status': statusWith({
+        app_version: '0.6.8',
+        origin_url: 'https://github.com/czl0325/coin11-tb.git',
+        current_commit: 'aaaaaaaa',
         script_requires_torch: true,
         script_incompatible: true,
       }),
@@ -218,6 +221,69 @@ describe('UpdateBanner —— 脚本仓库与镜像不兼容', () => {
     await wrapper.find('.is-incompatible .btn-dismiss').trigger('click')
     await settle(wrapper)
     expect(wrapper.find('.update-banner.is-incompatible').exists()).toBe(false)
+    expect(localStorage.getItem('coin11:dismissed-script-incompatible')).toBe(
+      '0.6.8|https://github.com/czl0325/coin11-tb.git|aaaaaaaa',
+    )
     wrapper.unmount()
+
+    // 新会话（重新打开首页）：同一版本/仓库/提交不再重复弹窗
+    setActivePinia(createPinia())
+    mockApi({
+      'GET /api/update/status': statusWith({
+        app_version: '0.6.8',
+        origin_url: 'https://github.com/czl0325/coin11-tb.git',
+        current_commit: 'aaaaaaaa',
+        script_requires_torch: true,
+        script_incompatible: true,
+      }),
+    })
+    const second = mountBanner()
+    await settle(second)
+    expect(second.find('.update-banner.is-incompatible').exists()).toBe(false)
+    second.unmount()
+
+    // 提交变化或升级版本后，重新提醒
+    setActivePinia(createPinia())
+    mockApi({
+      'GET /api/update/status': statusWith({
+        app_version: '0.6.9',
+        origin_url: 'https://github.com/czl0325/coin11-tb.git',
+        current_commit: 'aaaaaaaa',
+        script_requires_torch: true,
+        script_incompatible: true,
+      }),
+    })
+    const third = mountBanner()
+    await settle(third)
+    expect(third.find('.update-banner.is-incompatible').exists()).toBe(true)
+    third.unmount()
+  })
+
+  it('静默自动同步无更新时不弹横幅，但失败时仍提示', async () => {
+    mockApi({
+      'GET /api/update/progress': {
+        id: 'auto-1',
+        mode: 'pull',
+        trigger: 'auto',
+        status: 'running',
+        stage: 'fetch',
+        stage_label: '拉取远程引用',
+        progress: 35,
+        message: '',
+        branch: 'main',
+        previous_commit: 'aaaaaaaa',
+        current_commit: '',
+        commits_pulled: 0,
+        started_at: '2026-12-22T00:00:00',
+        finished_at: null,
+        elapsed_seconds: 1,
+        logs: [],
+        result: null,
+      },
+    })
+    const running = mountBanner()
+    await settle(running)
+    expect(running.find('.update-banner.is-running').exists()).toBe(false)
+    running.unmount()
   })
 })

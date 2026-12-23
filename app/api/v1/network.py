@@ -201,9 +201,11 @@ def _test_github(url: str, timeout: int = 25) -> tuple[bool, str]:
     # 带上当前进程环境（PATH / HOME / 证书等）再叠代理：不能只给最小 env，
     # 否则 Windows 本地开发或自定义 GIT_* 配置会莫名其妙失败。
     env = {**os.environ, **network_settings.proxy_env()}
+    env.setdefault("GIT_TERMINAL_PROMPT", "0")
     try:
         result = subprocess.run(
             ["git", "ls-remote", "--heads", url],
+            stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=timeout,
             env=env,

@@ -7,6 +7,8 @@ import pytest
 from app.services.update_settings import (
     UpdateSettingsError,
     UpdateSettingsStore,
+    normalize_auto_sync_enabled,
+    normalize_auto_sync_interval,
     normalize_branch,
     normalize_repo_url,
 )
@@ -73,17 +75,65 @@ def test_save_and_reload(tmp_path, monkeypatch):
     monkeypatch.setenv("UPDATE_SETTINGS_FILE", str(settings_file))
 
     store = UpdateSettingsStore()
-    store.save("git@github.com:owner/repo.git", "release/1.2")
+    store.save(
+        "git@github.com:owner/repo.git",
+        "release/1.2",
+        auto_sync_enabled=True,
+        auto_sync_interval_minutes=120,
+    )
 
     assert json.loads(settings_file.read_text(encoding="utf-8")) == {
         "repo_url": "git@github.com:owner/repo.git",
         "branch": "release/1.2",
+        "auto_sync_enabled": True,
+        "auto_sync_interval_minutes": 120,
     }
 
     # 新实例从磁盘读回
     reloaded = UpdateSettingsStore()
     assert reloaded.repo_url == "git@github.com:owner/repo.git"
     assert reloaded.branch == "release/1.2"
+    assert reloaded.auto_sync_enabled is True
+    assert reloaded.auto_sync_interval_minutes == 120
+
+    # 只更新仓库地址/分支时，保留已保存的定时同步配置
+    reloaded.save("https://github.com/owner/other.git", "main")
+    assert reloaded.auto_sync_enabled is True
+    assert reloaded.auto_sync_interval_minutes == 120
+
+
+def test_legacy_file_without_auto_sync_uses_defaults(tmp_path, monkeypatch):
+    settings_file = tmp_path / "update_settings.json"
+    settings_file.write_text(
+        json.dumps({"repo_url": "https://github.com/owner/repo.git", "branch": "main"}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("UPDATE_SETTINGS_FILE", str(settings_file))
+
+    store = UpdateSettingsStore()
+    assert store.get() == {
+        "repo_url": "https://github.com/owner/repo.git",
+        "branch": "main",
+        "auto_sync_enabled": False,
+        "auto_sync_interval_minutes": 60,
+    }
+
+
+@pytest.mark.parametrize("raw", [10, 60, 1440, 10080])
+def test_auto_sync_interval_accepts_valid_range(raw):
+    assert normalize_auto_sync_interval(raw) == raw
+
+
+@pytest.mark.parametrize("raw", [0, 9, 10081, -5, True, "60", 60.5])
+def test_auto_sync_interval_rejects_invalid(raw):
+    with pytest.raises(UpdateSettingsError):
+        normalize_auto_sync_interval(raw)
+
+
+@pytest.mark.parametrize("raw", ["true", 1, 0, None])
+def test_auto_sync_enabled_rejects_non_bool(raw):
+    with pytest.raises(UpdateSettingsError):
+        normalize_auto_sync_enabled(raw)
 
 
 def test_invalid_value_is_not_written(tmp_path, monkeypatch):
@@ -102,4 +152,9 @@ def test_corrupted_file_falls_back_to_default(tmp_path, monkeypatch):
     monkeypatch.setenv("UPDATE_SETTINGS_FILE", str(settings_file))
 
     store = UpdateSettingsStore()
-    assert store.get() == {"repo_url": "", "branch": ""}
+    assert store.get() == {
+        "repo_url": "",
+        "branch": "",
+        "auto_sync_enabled": False,
+        "auto_sync_interval_minutes": 60,
+    }

@@ -233,4 +233,72 @@ describe('useUpdateStore', () => {
     expect(store.job.status).toBe('success')
     expect(store.pulling).toBe(false)
   })
+
+  it('saveSettings 仅修改定时同步时不清空 updateInfo 且提交正确字段', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input)
+      if (url.includes('/api/update/check')) {
+        return jsonResponse({
+          has_update: true,
+          commits_behind: 2,
+          commit_messages: ['fix: a'],
+          current_commit: 'aaaaaaaa1111',
+          latest_commit: 'bbbbbbbb2222',
+        })
+      }
+      if (url.includes('/api/update/settings') && init?.method === 'PUT') {
+        return jsonResponse({
+          settings: {
+            repo_url: '',
+            branch: '',
+            default_repo_url: statusPayload.default_repo_url,
+            effective_repo_url: statusPayload.repo_url,
+            auto_sync_enabled: true,
+            auto_sync_interval_minutes: 30,
+          },
+          previous_repo_url: statusPayload.repo_url,
+          effective_repo_url: statusPayload.repo_url,
+          applied: [],
+        })
+      }
+      return jsonResponse(statusPayload)
+    })
+    vi.stubGlobal('fetch', fetchMock)
+
+    const store = useUpdateStore()
+    store.settings = {
+      repo_url: '',
+      branch: '',
+      default_repo_url: statusPayload.default_repo_url,
+      effective_repo_url: statusPayload.repo_url,
+      auto_sync_enabled: false,
+      auto_sync_interval_minutes: 60,
+    }
+    await store.checkUpdate()
+    expect(store.updateInfo.has_update).toBe(true)
+
+    const checkCallsBefore = fetchMock.mock.calls.filter(([u]) =>
+      String(u).includes('/api/update/check'),
+    ).length
+    const ok = await store.saveSettings('', '', {
+      autoSyncEnabled: true,
+      autoSyncIntervalMinutes: 30,
+    })
+
+    expect(ok).toBe(true)
+    expect(store.updateInfo.has_update).toBe(true)
+    const putCall = fetchMock.mock.calls.find(
+      ([u, init]) => String(u).includes('/api/update/settings') && init?.method === 'PUT',
+    )
+    expect(JSON.parse(String(putCall?.[1]?.body))).toEqual({
+      repo_url: '',
+      branch: '',
+      auto_sync_enabled: true,
+      auto_sync_interval_minutes: 30,
+    })
+    const checkCallsAfter = fetchMock.mock.calls.filter(([u]) =>
+      String(u).includes('/api/update/check'),
+    ).length
+    expect(checkCallsAfter).toBe(checkCallsBefore)
+  })
 })

@@ -7,9 +7,11 @@ git 子进程逻辑统一走 app.services.git_ops（与 repo_manager 共享）�
 本模块只保留"一次性的检查/拉取"能力与仓库元信息。
 """
 
+import ast
 import importlib.util
 import logging
 import os
+import re
 import time
 from datetime import datetime
 
@@ -27,21 +29,108 @@ _STATUS_TTL_SECONDS = 2.0
 
 # 脚本仓库 utils.py 里出现这些标识，说明它来自"尚未移除 torch"的上游版本。
 _TORCH_MARKERS = ("import torch", "easyocr.Reader")
+# 推荐的无 torch 兼容脚本仓库地址（供不兼容提示一键切换）
+RECOMMENDED_REPO_URL = "https://github.com/hurttttr/coin11-tb.git"
+# 这些异常类型包裹的 import/调用视为"可选依赖"，不会在无 torch 镜像下导致启动崩溃
+_OPTIONAL_IMPORT_EXCS = {"ImportError", "ModuleNotFoundError", "Exception", "BaseException"}
+_CODE_TORCH_RE = re.compile(r"\b(?:import\s+torch|from\s+torch\b|easyocr\.Reader\b)")
+
+
+def _is_optional_try(node: ast.Try) -> bool:
+    """try 块若捕获了 ImportError / ModuleNotFoundError / Exception / 裸 except，视为可选依赖。"""
+    for handler in node.handlers:
+        if handler.type is None:
+            return True
+        if isinstance(handler.type, ast.Name) and handler.type.id in _OPTIONAL_IMPORT_EXCS:
+            return True
+        if isinstance(handler.type, ast.Tuple):
+            for elt in handler.type.elts:
+                if isinstance(elt, ast.Name) and elt.id in _OPTIONAL_IMPORT_EXCS:
+                    return True
+    return False
+
+
+def _is_type_checking_guard(node: ast.If) -> bool:
+    test = node.test
+    if isinstance(test, ast.Name) and test.id == "TYPE_CHECKING":
+        return True
+    return isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+
+
+def _node_requires_torch(node: ast.AST, easyocr_reader_aliases: set[str]) -> bool:
+    if isinstance(node, ast.Import):
+        return any(alias.name == "torch" or alias.name.startswith("torch.") for alias in node.names)
+    if isinstance(node, ast.ImportFrom):
+        module = node.module or ""
+        return module == "torch" or module.startswith("torch.")
+    if isinstance(node, ast.Call):
+        func = node.func
+        if isinstance(func, ast.Attribute) and func.attr == "Reader":
+            if isinstance(func.value, ast.Name) and func.value.id == "easyocr":
+                return True
+        if isinstance(func, ast.Name) and func.id in easyocr_reader_aliases:
+            return True
+    return False
+
+
+def _walk_body_requires_torch(stmts: list[ast.stmt], easyocr_reader_aliases: set[str]) -> bool:
+    for stmt in stmts:
+        if isinstance(stmt, ast.Try) and _is_optional_try(stmt):
+            # 可选导入：仅跳过 try 主体，仍检查 except/else/finally 里的必选路径
+            if _walk_body_requires_torch(stmt.orelse, easyocr_reader_aliases):
+                return True
+            if _walk_body_requires_torch(stmt.finalbody, easyocr_reader_aliases):
+                return True
+            for handler in stmt.handlers:
+                if _walk_body_requires_torch(handler.body, easyocr_reader_aliases):
+                    return True
+            continue
+        if isinstance(stmt, ast.If) and _is_type_checking_guard(stmt):
+            if _walk_body_requires_torch(stmt.orelse, easyocr_reader_aliases):
+                return True
+            continue
+        if isinstance(stmt, ast.ImportFrom) and stmt.module == "easyocr":
+            for alias in stmt.names:
+                if alias.name == "Reader":
+                    easyocr_reader_aliases.add(alias.asname or alias.name)
+        if _node_requires_torch(stmt, easyocr_reader_aliases):
+            return True
+        # 检查当前语句直接子表达式与嵌套块，跳过文档字符串/注释/字符串常量
+        for child in ast.iter_child_nodes(stmt):
+            if isinstance(child, ast.stmt):
+                if _walk_body_requires_torch([child], easyocr_reader_aliases):
+                    return True
+            else:
+                for sub in ast.walk(child):
+                    if _node_requires_torch(sub, easyocr_reader_aliases):
+                        return True
+    return False
 
 
 def script_requires_torch(repo_path: str) -> bool:
-    """脚本仓库是否仍依赖 torch/easyocr。
+    """脚本仓库是否仍依赖 torch/easyocr（纯静态分析，不 import 任何模块）。
 
     0.6.3 起镜像不再安装 torch，而上游 czl0325/coin11-tb 的 utils.py 仍在模块顶层
     import torch —— 这种组合下所有任务会在 import 阶段 ModuleNotFoundError。
-    这里只读文件做静态判断，不 import 任何重型模块。
+    使用 AST 解析可避免注释、docstring、字符串字面量以及 try/except ImportError
+    可选导入造成的误报；遇到 SyntaxError 时退回为去除注释后的逐行匹配。
     """
     try:
         with open(os.path.join(repo_path, "utils.py"), encoding="utf-8", errors="ignore") as f:
             source = f.read()
     except OSError:
         return False
-    return any(marker in source for marker in _TORCH_MARKERS)
+
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        for line in source.splitlines():
+            code = line.split("#", 1)[0].strip()
+            if code and _CODE_TORCH_RE.search(code):
+                return True
+        return False
+
+    return _walk_body_requires_torch(tree.body, set())
 
 
 def torch_available() -> bool:
@@ -125,6 +214,8 @@ class VersionManager:
             "branch": update_settings.branch,
             "default_repo_url": self.settings.COIN11_TB_REPO_URL,
             "effective_repo_url": self.repo_url,
+            "auto_sync_enabled": update_settings.auto_sync_enabled,
+            "auto_sync_interval_minutes": update_settings.auto_sync_interval_minutes,
         }
 
     def _invalidate_status(self) -> None:
@@ -154,6 +245,7 @@ class VersionManager:
 
         # 仓库克隆状态由 repo_manager 维护（main.py 启动时注入）
         import app.services.repo_manager as rm
+        from app.services.repo_sync_scheduler import repo_sync_scheduler
 
         repo_mgr = rm.repo_manager
         last = self._last_check
@@ -163,6 +255,7 @@ class VersionManager:
             "origin_url": origin_url,
             "repo_url_source": "settings" if update_settings.repo_url else "env",
             "default_repo_url": self.settings.COIN11_TB_REPO_URL,
+            "recommended_repo_url": RECOMMENDED_REPO_URL,
             "branch": branch,
             "branch_source": "settings" if update_settings.branch else "auto",
             "repo_path": repo,
@@ -181,6 +274,7 @@ class VersionManager:
             # 前端据此弹横幅，引导用户切到"无 torch"的脚本仓库后重新克隆。
             "script_requires_torch": requires_torch,
             "script_incompatible": requires_torch and not torch_installed,
+            "auto_sync": repo_sync_scheduler.snapshot(),
         }
         self._status_cache = (now, status)
         return dict(status)
@@ -205,15 +299,25 @@ class VersionManager:
 
         branch = await git_ops.resolve_branch(repo, update_settings.branch)
 
-        # fetch 可能失败（无网络等），不阻塞后续本地查询，但要记录原因
-        _, fetch_err, fetch_rc = await git_ops.fetch(repo, branch, timeout=30)
+        # fetch 可能失败（无网络等），不阻塞后续本地查询，但要记录原因。
+        # 更新检查只关心目标分支，跳过 tag 自动跟随并适当放宽超时（60s），
+        # 避免直连 GitHub 时握手很快但 packfile/tag 阶段卡满 30s 就报 timeout。
+        _, fetch_err, fetch_rc = await git_ops.fetch(
+            repo, branch, timeout=60, no_tags=True
+        )
         fetch_ok = fetch_rc == 0
         warning = ""
         if not fetch_ok:
-            warning = (
-                f"拉取远程引用失败（{fetch_err or '未知错误'}），"
-                "以下结果基于本地缓存的远端信息"
-            )
+            if fetch_err == "timeout":
+                warning = (
+                    "拉取远程引用超时（可能直连 GitHub 较慢，建议在「设置」中开启 "
+                    "GitHub 加速或代理），以下结果基于本地缓存的远端信息"
+                )
+            else:
+                warning = (
+                    f"拉取远程引用失败（{fetch_err or '未知错误'}），"
+                    "以下结果基于本地缓存的远端信息"
+                )
             logger.warning("[VersionManager] %s", warning)
 
         current_commit = await git_ops.get_head_commit(repo)
@@ -272,11 +376,27 @@ class VersionManager:
             "pulled_commits": git_ops.parse_pulled_commits(stdout),
         }
 
-    async def apply_settings(self, repo_url: str, branch: str) -> dict:
-        """保存仓库地址/分支，并把已有仓库的 origin 同步到新地址。"""
+    async def apply_settings(
+        self,
+        repo_url: str,
+        branch: str,
+        *,
+        auto_sync_enabled: bool | None = None,
+        auto_sync_interval_minutes: int | None = None,
+    ) -> dict:
+        """保存仓库地址/分支/定时自动同步设置，并把已有仓库的 origin 同步到新地址。"""
         previous_url = self.repo_url
-        payload = update_settings.save(repo_url, branch)
+        previous_branch = update_settings.branch
+        payload = update_settings.save(
+            repo_url,
+            branch,
+            auto_sync_enabled=auto_sync_enabled,
+            auto_sync_interval_minutes=auto_sync_interval_minutes,
+        )
         effective_url = payload["repo_url"] or self.settings.COIN11_TB_REPO_URL
+        repo_changed = (
+            effective_url != previous_url or payload["branch"] != previous_branch
+        )
 
         applied: list[str] = []
         repo = self.repo_path
@@ -295,12 +415,17 @@ class VersionManager:
 
         # 让后续 reclone 使用新地址（repo_manager 在 lifespan 中创建）
         import app.services.repo_manager as rm
+        from app.services.repo_sync_scheduler import repo_sync_scheduler
 
         if rm.repo_manager is not None:
             rm.repo_manager.repo_url = effective_url
 
-        # 仓库变了，旧的检查结果不再可信
-        self._last_check = None
+        # 立即通知定时同步调度器重算下次执行时间
+        repo_sync_scheduler.notify_settings_changed()
+
+        # 仅当仓库地址或分支变化时才作废旧的检查结果
+        if repo_changed:
+            self._last_check = None
         self._invalidate_status()
 
         return {

@@ -34,6 +34,12 @@ class UpdateSettingsRequest(BaseModel):
         examples=["https://github.com/czl0325/coin11-tb.git"],
     )
     branch: str = Field("", description="跟踪分支；留空表示自动探测远端默认分支")
+    auto_sync_enabled: bool | None = Field(
+        None, description="是否启用定时自动同步脚本仓库；不传则保持当前设置"
+    )
+    auto_sync_interval_minutes: int | None = Field(
+        None, description="定时自动同步间隔（分钟，10~10080）；不传则保持当前设置"
+    )
 
 
 class RecloneRequest(BaseModel):
@@ -66,9 +72,14 @@ async def get_update_settings():
 
 @router.put("/settings")
 async def save_update_settings(body: UpdateSettingsRequest):
-    """保存仓库地址 / 分支，并把已有仓库的 origin 同步到新地址"""
+    """保存仓库地址 / 分支 / 定时自动同步设置，并把已有仓库的 origin 同步到新地址"""
     try:
-        return await version_manager.apply_settings(body.repo_url, body.branch)
+        return await version_manager.apply_settings(
+            body.repo_url,
+            body.branch,
+            auto_sync_enabled=body.auto_sync_enabled,
+            auto_sync_interval_minutes=body.auto_sync_interval_minutes,
+        )
     except UpdateSettingsError as e:
         raise HTTPException(status_code=400, detail=str(e)) from e
 

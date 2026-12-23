@@ -191,6 +191,10 @@ class TaskEngine:
         running = self._running.get(device_id)
         return running is not None and not running.done()
 
+    def has_any_running(self) -> bool:
+        """当前是否有任意设备正在执行任务队列（定时仓库同步据此避让）。"""
+        return any(task is not None and not task.done() for task in self._running.values())
+
     async def enqueue(self, device_id: str, script_name: str) -> Task:
         """添加任务到设备队列（含白名单校验，防路径穿越）"""
         # 1. 安全校验：script_name 必须在白名单中

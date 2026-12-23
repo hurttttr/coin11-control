@@ -171,6 +171,8 @@ def test_git_ops_passes_proxy_env(store, monkeypatch):
 
     asyncio.run(git_ops.run_git(os.getcwd(), "status", timeout=10))
     assert captured["env"]["HTTPS_PROXY"] == "http://p:7890"
+    assert captured["env"]["GIT_TERMINAL_PROMPT"] == "0"
+    assert captured["stdin"] is subprocess.DEVNULL
 
 
 def test_runtime_deps_uses_page_pip_setting(store, monkeypatch, tmp_path):

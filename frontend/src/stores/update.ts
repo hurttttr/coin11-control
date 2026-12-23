@@ -23,6 +23,11 @@ const FINISHED_NOTICE_TTL_MS = 30 * 60 * 1000
  * 一直提示会烦人，但发了更新版本时应当再次提醒。
  */
 const PROJECT_DISMISS_KEY = 'coin11:dismissed-project-version'
+/**
+ * "脚本仓库与当前镜像不兼容"的静音记忆：按「平台版本|仓库地址|当前提交」记在 localStorage。
+ * 同一状态下关闭后不再每次打开首页都弹窗；升级版本、切换仓库或拉取新提交后会自动重新提醒。
+ */
+const SCRIPT_INCOMPATIBLE_DISMISS_KEY = 'coin11:dismissed-script-incompatible'
 
 const emptyInfo = (): UpdateInfo => ({
   has_update: false,
@@ -40,6 +45,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 const emptyJob = (): UpdateJob => ({
   id: '',
   mode: '',
+  trigger: 'manual',
   status: 'idle',
   stage: '',
   stage_label: '',
@@ -96,16 +102,33 @@ export const useUpdateStore = defineStore('update', () => {
   /**
    * 脚本仓库与当前镜像不兼容：脚本仍要 torch，而镜像（0.6.3+）已经没有。
    * 这种组合下任何任务都会 import 失败，必须提示用户换成"无 torch"的仓库并重新克隆。
-   * 只做会话内忽略——没修好之前每次打开都该看见。
+   * 关闭后按「平台版本|仓库地址|当前提交」持久化到 localStorage：同一状态不再每次打开首页都弹窗，
+   * 升级版本、换仓库或提交变化后会重新提醒。
    */
-  const scriptIncompatibleDismissed = ref(false)
+  const scriptIncompatibleDismissedKey = ref(
+    typeof localStorage !== 'undefined'
+      ? (localStorage.getItem(SCRIPT_INCOMPATIBLE_DISMISS_KEY) ?? '')
+      : '',
+  )
+  const scriptIncompatibleKey = computed(() => {
+    const s = status.value
+    if (!s?.script_incompatible) return ''
+    return `${s.app_version}|${s.origin_url || s.repo_url}|${s.current_commit}`
+  })
   const scriptIncompatible = computed(() => {
-    if (scriptIncompatibleDismissed.value) return false
-    return status.value?.script_incompatible === true
+    if (status.value?.script_incompatible !== true) return false
+    const key = scriptIncompatibleKey.value
+    return !key || scriptIncompatibleDismissedKey.value !== key
   })
 
   function dismissScriptIncompatible(): void {
-    scriptIncompatibleDismissed.value = true
+    const key = scriptIncompatibleKey.value
+    scriptIncompatibleDismissedKey.value = key
+    try {
+      if (key) localStorage.setItem(SCRIPT_INCOMPATIBLE_DISMISS_KEY, key)
+    } catch {
+      // 隐私模式下 localStorage 可能不可写：仅本会话生效，不报错
+    }
   }
 
   // 轮询句柄与请求状态（不需要响应式）
@@ -302,14 +325,36 @@ export const useUpdateStore = defineStore('update', () => {
     }
   }
 
-  async function saveSettings(repoUrl: string, branch: string): Promise<boolean> {
+  async function saveSettings(
+    repoUrl: string,
+    branch: string,
+    options?: {
+      autoSyncEnabled?: boolean
+      autoSyncIntervalMinutes?: number
+    },
+  ): Promise<boolean> {
     savingSettings.value = true
     settingsError.value = null
+    const nextRepo = repoUrl.trim()
+    const nextBranch = branch.trim()
+    const prevRepo = (settings.value?.repo_url ?? '').trim()
+    const prevBranch = (settings.value?.branch ?? '').trim()
+    const repoChanged = nextRepo !== prevRepo || nextBranch !== prevBranch
+    const payload: Record<string, unknown> = {
+      repo_url: nextRepo,
+      branch: nextBranch,
+    }
+    if (typeof options?.autoSyncEnabled === 'boolean') {
+      payload.auto_sync_enabled = options.autoSyncEnabled
+    }
+    if (typeof options?.autoSyncIntervalMinutes === 'number') {
+      payload.auto_sync_interval_minutes = options.autoSyncIntervalMinutes
+    }
     try {
       const data = await apiFetch<UpdateSettingsSaveResponse>('/api/update/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ repo_url: repoUrl.trim(), branch: branch.trim() }),
+        body: JSON.stringify(payload),
       })
       if (data && isRecord(data.settings)) {
         settings.value = data.settings as unknown as UpdateSettingsInfo
@@ -318,9 +363,11 @@ export const useUpdateStore = defineStore('update', () => {
       }
       error.value = null
       await loadStatus()
-      // 仓库/分支变了，旧检查结果不可信，后台重新检查
-      updateInfo.value = emptyInfo()
-      void checkUpdate()
+      if (repoChanged) {
+        // 仓库/分支变了，旧检查结果不可信，后台重新检查
+        updateInfo.value = emptyInfo()
+        void checkUpdate()
+      }
       return true
     } catch (e) {
       settingsError.value = errMessage(e, '保存版本设置失败')
@@ -386,7 +433,10 @@ export const useUpdateStore = defineStore('update', () => {
     settingsError.value = null
     projectInfo.value = null
     projectError.value = null
-    scriptIncompatibleDismissed.value = false
+    scriptIncompatibleDismissedKey.value =
+      typeof localStorage !== 'undefined'
+        ? (localStorage.getItem(SCRIPT_INCOMPATIBLE_DISMISS_KEY) ?? '')
+        : ''
   }
 
   return {
